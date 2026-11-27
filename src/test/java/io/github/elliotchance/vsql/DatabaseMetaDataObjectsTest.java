@@ -352,6 +352,38 @@ class DatabaseMetaDataObjectsTest {
         assertEmpty(db.getIndexInfo(null, null, "PARENT", false, true), "TABLE_CAT", 13);
     }
 
+    /** An empty name (rather than null) matches nothing. */
+    @Test
+    void emptyNames() throws SQLException {
+        createTables();
+        assertEmpty(db.getPrimaryKeys("", null, "PARENT"), "TABLE_CAT", 6);
+        assertEmpty(db.getImportedKeys(null, "", "CHILD"), "PKTABLE_CAT", 14);
+        assertEmpty(db.getExportedKeys(null, null, ""), "PKTABLE_CAT", 14);
+        assertEmpty(db.getCrossReference(null, null, "PARENT", null, "", "CHILD"), "PKTABLE_CAT", 14);
+        assertEmpty(db.getBestRowIdentifier("", null, "PARENT", DatabaseMetaData.bestRowSession, false), "SCOPE", 8);
+    }
+
+    @Test
+    void badArguments() {
+        assertEquals("HY098", assertThrows(SQLException.class,
+                () -> db.getBestRowIdentifier(null, null, "PARENT", DatabaseMetaData.bestRowTemporary - 1, false))
+                .getSQLState());
+        assertEquals("HY098", assertThrows(SQLException.class,
+                () -> db.getBestRowIdentifier(null, null, "PARENT", DatabaseMetaData.bestRowSession + 1, false))
+                .getSQLState());
+        assertEquals("HY090", assertThrows(SQLException.class,
+                () -> db.getPrimaryKeys(null, null, "x".repeat(Short.MAX_VALUE + 1))).getSQLState());
+    }
+
+    /** A type without an SQL/CLI code (a null DATA_TYPE) is found by its name. */
+    @Test
+    void jdbcTypeByName() {
+        assertEquals(Types.BINARY, VsqlDatabaseMetaData.jdbcType(null, "BINARY"));
+        assertEquals(Types.VARBINARY, VsqlDatabaseMetaData.jdbcType(null, "VARBINARY"));
+        assertEquals(Types.DECIMAL, VsqlDatabaseMetaData.jdbcType(null, "DECFLOAT"));
+        assertEquals(Types.OTHER, VsqlDatabaseMetaData.jdbcType(null, null));
+    }
+
     static void assertEmpty(ResultSet rs, String first, int columns) throws SQLException {
         try (rs) {
             assertEquals(first, rs.getMetaData().getColumnName(1));
