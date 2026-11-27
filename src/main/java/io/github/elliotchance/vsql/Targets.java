@@ -223,7 +223,8 @@ final class Targets {
             case Number v -> v.toString();
             case byte[] v -> null;
             case java.sql.Blob v -> null;
-            default -> Values.param(x).value() instanceof String v ? v : null;
+            // Any other parameter (a datetime or an interval) is a string.
+            default -> (String) Values.param(x).value();
         };
         if (s == null) {
             return null;
