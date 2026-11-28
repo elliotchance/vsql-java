@@ -252,4 +252,14 @@ class WarningsTest {
         assertThrows(SQLException.class, c::getWarnings);
         assertThrows(SQLException.class, c::clearWarnings);
     }
+
+    /** A warning is ignored when there's nowhere to add it. */
+    @Test
+    void ignored() throws SQLException {
+        try (VsqlStatement s = (VsqlStatement) conn.createStatement()) {
+            Native.execDirect(s.handle(), "VALUES ROW(CAST('abc' AS VARCHAR(1)))", null);
+            Native.closeCursor(s.handle(), null);
+            assertNull(s.getWarnings());
+        }
+    }
 }
