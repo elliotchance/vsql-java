@@ -35,7 +35,7 @@ class DriverTest {
         assertFalse(d.acceptsURL(null));
         assertFalse(d.acceptsURL("jdbc:other:x"));
         assertNull(d.connect("jdbc:other:x", null));
-        assertEquals(3, d.getPropertyInfo("jdbc:vsql::memory:", null).length);
+        assertEquals(9, d.getPropertyInfo("jdbc:vsql::memory:", null).length);
         assertEquals(0, d.getPropertyInfo("jdbc:other:x", null).length);
         assertEquals(Version.part(Version.DRIVER, 0), d.getMajorVersion());
         assertEquals(Version.part(Version.DRIVER, 1), d.getMinorVersion());

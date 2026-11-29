@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,8 +20,15 @@ final class ConnectionProperties {
     static final String AUTO_COMMIT = "autoCommit";
     static final String READ_ONLY = "readOnly";
     static final String TRANSACTION_ISOLATION = "transactionIsolation";
+    static final String LOCK_TIMEOUT = "lockTimeout";
+    static final String CREATE_INDEX_TIMEOUT = "createIndexTimeout";
+    static final String ISOLATION_LEVEL = "isolationLevel";
+    static final String CACHE_SIZE = "cacheSize";
+    static final String PAGE_SIZE = "pageSize";
+    static final String FULL_FSYNC = "fullFsync";
 
-    private static final List<String> NAMES = List.of(AUTO_COMMIT, READ_ONLY, TRANSACTION_ISOLATION);
+    private static final List<String> NAMES = List.of(AUTO_COMMIT, READ_ONLY, TRANSACTION_ISOLATION, LOCK_TIMEOUT,
+            CREATE_INDEX_TIMEOUT, ISOLATION_LEVEL, CACHE_SIZE, PAGE_SIZE, FULL_FSYNC);
     private static final List<String> ISOLATION_NAMES =
             List.of("READ_UNCOMMITTED", "READ_COMMITTED", "REPEATABLE_READ", "SERIALIZABLE");
     private static final List<Integer> ISOLATION_LEVELS = List.of(Connection.TRANSACTION_READ_UNCOMMITTED,
@@ -71,6 +79,7 @@ final class ConnectionProperties {
         autoCommit();
         readOnly();
         transactionIsolation();
+        attributes();
     }
 
     /** True if the property is in the URL or the Properties. */
@@ -86,17 +95,56 @@ final class ConnectionProperties {
         return bool(READ_ONLY, false);
     }
 
-    /** A Connection.TRANSACTION_* level. */
+    /**
+     * A Connection.TRANSACTION_* level, which is the isolationLevel if it's
+     * given, otherwise READ COMMITTED.
+     */
     int transactionIsolation() throws SQLException {
-        String value = values.get(TRANSACTION_ISOLATION);
-        if (value == null) {
-            return Connection.TRANSACTION_READ_COMMITTED;
-        }
+        String name = has(TRANSACTION_ISOLATION) ? TRANSACTION_ISOLATION : ISOLATION_LEVEL;
+        return values.containsKey(name) ? isolation(name) : Connection.TRANSACTION_READ_COMMITTED;
+    }
+
+    /**
+     * The Connection.TRANSACTION_* level of a property (the levels are the
+     * same as the SQL/CLI SQL_TRANSACTION_* ones).
+     */
+    private int isolation(String name) throws SQLException {
+        String value = values.get(name);
         int i = ISOLATION_NAMES.indexOf(value.trim().toUpperCase(Locale.ROOT));
         if (i < 0) {
-            throw invalid(TRANSACTION_ISOLATION, value, String.join(", ", ISOLATION_NAMES));
+            throw invalid(name, value, String.join(", ", ISOLATION_NAMES));
         }
         return ISOLATION_LEVELS.get(i);
+    }
+
+    /**
+     * The SQL_ATTR_VSQL_* connection attributes of the properties that are
+     * given, which are set before connecting. libvsql checks their ranges.
+     */
+    Map<Integer, Integer> attributes() throws SQLException {
+        Map<Integer, Integer> attributes = new LinkedHashMap<>();
+        integer(attributes, LOCK_TIMEOUT, Native.SQL_ATTR_VSQL_LOCK_TIMEOUT);
+        integer(attributes, CREATE_INDEX_TIMEOUT, Native.SQL_ATTR_VSQL_CREATE_INDEX_TIMEOUT);
+        if (has(ISOLATION_LEVEL)) {
+            attributes.put(Native.SQL_ATTR_VSQL_ISOLATION_LEVEL, isolation(ISOLATION_LEVEL));
+        }
+        integer(attributes, CACHE_SIZE, Native.SQL_ATTR_VSQL_CACHE_SIZE);
+        integer(attributes, PAGE_SIZE, Native.SQL_ATTR_VSQL_PAGE_SIZE);
+        if (has(FULL_FSYNC)) {
+            attributes.put(Native.SQL_ATTR_VSQL_FULL_FSYNC, bool(FULL_FSYNC, false) ? 1 : 0);
+        }
+        return attributes;
+    }
+
+    private void integer(Map<Integer, Integer> attributes, String name, int attribute) throws SQLException {
+        String value = values.get(name);
+        if (value != null) {
+            try {
+                attributes.put(attribute, Integer.parseInt(value.trim()));
+            } catch (NumberFormatException e) {
+                throw invalid(name, value, "a whole number");
+            }
+        }
     }
 
     private boolean bool(String name, boolean defaultValue) throws SQLException {
@@ -121,8 +169,16 @@ final class ConnectionProperties {
         return new DriverPropertyInfo[] {
             info(AUTO_COMMIT, "true", "Each statement is committed when it finishes.", "true", "false"),
             info(READ_ONLY, "false", "Changing data is an error (SQLSTATE 25006).", "true", "false"),
-            info(TRANSACTION_ISOLATION, "READ_COMMITTED", "The isolation level of a transaction.",
-                    ISOLATION_NAMES.toArray(new String[0])),
+            info(TRANSACTION_ISOLATION, "READ_COMMITTED", "The isolation level of a transaction (the isolationLevel if"
+                    + " it's set).", ISOLATION_NAMES.toArray(new String[0])),
+            info(LOCK_TIMEOUT, "5000", "Milliseconds that a SERIALIZABLE transaction waits for another connection"
+                    + " (then it's SQLSTATE 40001). 0 doesn't wait."),
+            info(CREATE_INDEX_TIMEOUT, "60000", "Milliseconds that CREATE INDEX waits (then it's SQLSTATE 55P03)."),
+            info(ISOLATION_LEVEL, "SERIALIZABLE", "vsql's default isolation level, of statements with auto-commit on"
+                    + " (and the default transactionIsolation).", ISOLATION_NAMES.toArray(new String[0])),
+            info(CACHE_SIZE, "2000", "Pages of the file that are kept in memory. 0 keeps none."),
+            info(PAGE_SIZE, "4096", "The size of a page in octets (17 to 65535), only for a new file or :memory:."),
+            info(FULL_FSYNC, "false", "Syncs with F_FULLFSYNC on macOS.", "true", "false"),
         };
     }
 

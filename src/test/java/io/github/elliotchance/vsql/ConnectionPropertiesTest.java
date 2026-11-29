@@ -160,9 +160,11 @@ class ConnectionPropertiesTest {
     void propertyInfo() throws SQLException {
         VsqlDriver driver = new VsqlDriver();
         DriverPropertyInfo[] info = driver.getPropertyInfo("jdbc:vsql::memory:", null);
-        assertArrayEquals(new String[] {"autoCommit", "readOnly", "transactionIsolation"},
+        assertArrayEquals(new String[] {"autoCommit", "readOnly", "transactionIsolation", "lockTimeout",
+                "createIndexTimeout", "isolationLevel", "cacheSize", "pageSize", "fullFsync"},
                 Stream.of(info).map(i -> i.name).toArray(String[]::new));
-        assertArrayEquals(new String[] {"true", "false", "READ_COMMITTED"},
+        assertArrayEquals(new String[] {"true", "false", "READ_COMMITTED", "5000", "60000", "SERIALIZABLE", "2000",
+                "4096", "false"},
                 Stream.of(info).map(i -> i.value).toArray(String[]::new));
         assertArrayEquals(new String[] {"READ_UNCOMMITTED", "READ_COMMITTED", "REPEATABLE_READ", "SERIALIZABLE"},
                 info[2].choices);
@@ -175,8 +177,8 @@ class ConnectionPropertiesTest {
         props.setProperty("autoCommit", "false");
         props.setProperty("readOnly", "true");
         info = driver.getPropertyInfo("jdbc:vsql::memory:;readOnly=false;transactionIsolation=SERIALIZABLE", props);
-        assertArrayEquals(new String[] {"false", "false", "SERIALIZABLE"},
-                Stream.of(info).map(i -> i.value).toArray(String[]::new));
+        assertArrayEquals(new String[] {"false", "false", "SERIALIZABLE", "5000", "60000", "SERIALIZABLE", "2000",
+                "4096", "false"}, Stream.of(info).map(i -> i.value).toArray(String[]::new));
 
         assertEquals(0, driver.getPropertyInfo("jdbc:other:x", null).length);
         assertThrows(SQLException.class, () -> driver.getPropertyInfo("jdbc:vsql::memory:;foo=bar", null));

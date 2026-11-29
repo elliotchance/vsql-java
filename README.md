@@ -55,7 +55,31 @@ DriverManager.getConnection("jdbc:vsql:test.vsql;readOnly=true;autoCommit=false"
 |------------------------|-------------------------------------------------------------------------|------------------|
 | `autoCommit`           | `true`, `false`                                                         | `true`           |
 | `readOnly`             | `true`, `false`                                                         | `false`          |
-| `transactionIsolation` | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `READ_COMMITTED` |
+| `transactionIsolation` | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `READ_COMMITTED` (or `isolationLevel`) |
+| `lockTimeout`          | milliseconds, `0` doesn't wait                                          | `5000`           |
+| `createIndexTimeout`   | milliseconds                                                            | `60000`          |
+| `isolationLevel`       | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `SERIALIZABLE`   |
+| `cacheSize`            | pages, `0` keeps none                                                   | `2000`           |
+| `pageSize`             | octets, `17` to `65535`                                                 | `4096`           |
+| `fullFsync`            | `true`, `false`                                                         | `false`          |
+
+The last six are vsql's connection options, which are set before connecting:
+
+- `lockTimeout` is how long a `SERIALIZABLE` transaction waits for another
+  connection before it fails with SQLSTATE `40001`.
+- `createIndexTimeout` is how long `CREATE INDEX` waits before it fails with
+  `55P03`.
+- `isolationLevel` is vsql's default isolation level: the isolation level of
+  the statements that are executed with auto-commit on, and the default
+  `transactionIsolation`. As the default, `READ_UNCOMMITTED` makes connecting
+  to a new file or `:memory:` fail with `08001`
+  ([vsql#1947](https://github.com/elliotchance/vsql/issues/1947)).
+- `cacheSize` is how many pages of the file are kept in memory.
+- `pageSize` is only used for a new file or `:memory:`.
+- `fullFsync` syncs with `F_FULLFSYNC` on macOS, which is slower but durable.
+
+A value that vsql doesn't allow (such as a negative timeout, or a page size of
+`16`) is SQLSTATE `HY024` when connecting.
 
 A property in the URL replaces the same property in the `Properties` (or the
 one set on a `VsqlDataSource`, which has a setter for each). An invalid value,
@@ -102,15 +126,16 @@ failure) also ends it, and the next statement starts a new one. `COMMIT` and
 `ROLLBACK` can't be executed as SQL: use `commit()` and `rollback()`.
 
 Each transaction has the isolation level of `conn.setTransactionIsolation()`
-(`READ COMMITTED` by default), and is `READ ONLY` (changing data is SQLSTATE
+(`READ COMMITTED` by default, or the `isolationLevel` connection property), and is `READ ONLY` (changing data is SQLSTATE
 `25006`) if `conn.setReadOnly(true)`. vsql runs `READ UNCOMMITTED` as
 `READ COMMITTED` (and it must be read only), and `REPEATABLE READ` as
 `SERIALIZABLE`. vsql's own default is `SERIALIZABLE`, but a `SERIALIZABLE`
 transaction that changes a table makes the other connections that use it wait
-for it to finish (for up to 5 seconds, then it's SQLSTATE `40001`), so the
-driver's default is `READ COMMITTED`. Statements that are executed with
-auto-commit on are also `READ ONLY` if `conn.setReadOnly(true)`, but they have
-vsql's default isolation level, since a `READ COMMITTED` statement that changes
+for it to finish (for up to 5 seconds by default, see `lockTimeout`, then it's
+SQLSTATE `40001`), so the driver's default is `READ COMMITTED`. Statements that
+are executed with auto-commit on are also `READ ONLY` if
+`conn.setReadOnly(true)`, but they have vsql's default isolation level
+(`SERIALIZABLE`, unless `isolationLevel` changes it), since a `READ COMMITTED` statement that changes
 data fails straight away (SQLSTATE `40001`) when another connection is changing
 data, rather than waiting for it.
 

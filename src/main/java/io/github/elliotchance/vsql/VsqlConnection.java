@@ -32,16 +32,19 @@ import java.util.concurrent.Executor;
  * statement starts a transaction, which is ended by {@link #commit()} or
  * {@link #rollback()}, and can have savepoints. Each transaction has the
  * isolation level of {@link #setTransactionIsolation(int)} (READ COMMITTED by
- * default), and is READ ONLY if {@link #setReadOnly(boolean)} is true. The
- * statements that are executed with auto-commit on are also READ ONLY then,
- * but they have vsql's default isolation level (SERIALIZABLE), since a READ
- * COMMITTED statement that changes data fails straight away (SQLSTATE 40001)
- * when another connection is changing data, rather than waiting for it.
+ * default, or the isolationLevel connection property), and is READ ONLY if
+ * {@link #setReadOnly(boolean)} is true. The statements that are executed with
+ * auto-commit on are also READ ONLY then, but they have vsql's default
+ * isolation level (SERIALIZABLE, unless the isolationLevel connection property
+ * changes it), since a READ COMMITTED statement that changes data fails
+ * straight away (SQLSTATE 40001) when another connection is changing data,
+ * rather than waiting for it.
  *
  * <p>vsql's own default is SERIALIZABLE, but a SERIALIZABLE transaction that
  * changes a table makes the other connections that use the table wait for it
- * to finish (for up to 5 seconds, then it's SQLSTATE 40001), so the driver's
- * default is READ COMMITTED.
+ * to finish (for up to 5 seconds by default, see the lockTimeout connection
+ * property, then it's SQLSTATE 40001), so the driver's default is READ
+ * COMMITTED.
  */
 public final class VsqlConnection extends UnsupportedConnection {
     private final String url;
@@ -56,11 +59,18 @@ public final class VsqlConnection extends UnsupportedConnection {
     private final Set<VsqlStatement> statements = new LinkedHashSet<>();
     private final Warnings warnings = new Warnings();
 
-    VsqlConnection(String url, String database) throws SQLException {
+    /**
+     * Connects to a database, with SQL_ATTR_VSQL_* connection attributes (see
+     * ConnectionProperties.attributes) that are set before connecting.
+     */
+    VsqlConnection(String url, String database, Map<Integer, Integer> attributes) throws SQLException {
         this.url = url;
         env = Native.allocEnv();
         try {
             dbc = Native.allocHandle(Native.SQL_HANDLE_DBC, Native.SQL_HANDLE_ENV, env);
+            for (Map.Entry<Integer, Integer> a : attributes.entrySet()) {
+                Native.setConnectAttr(dbc, a.getKey(), a.getValue(), warnings);
+            }
             Native.connect(dbc, database, warnings);
             // Each statement is committed when it finishes, unless it's in a
             // transaction started by begin.
