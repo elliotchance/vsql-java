@@ -71,6 +71,47 @@ final class Values {
         };
     }
 
+    /**
+     * The parameter for a value that's cast to a target type (an SQL data
+     * type, or 0 if it isn't known), such as the result of a custom function.
+     * A string with a UTC offset can't be cast to a DATE, TIME or TIME WITH
+     * TIME ZONE, and a date can't be cast to a TIMESTAMP, so a datetime is
+     * converted to the target type first: the date or time of a timestamp (in
+     * its own offset), or the start of the day of a date.
+     */
+    static Param param(Object x, short target) throws SQLException {
+        Object t = switch (x) {
+            case java.sql.Date d -> d.toLocalDate();
+            case java.sql.Time t1 -> localTime(t1);
+            case java.sql.Timestamp t1 -> t1.toLocalDateTime();
+            case java.util.Date d -> new java.sql.Timestamp(d.getTime()).toLocalDateTime();
+            case ZonedDateTime z -> z.toOffsetDateTime();
+            case Instant i -> i.atOffset(ZoneOffset.UTC);
+            case null, default -> x;
+        };
+        Object v = switch (target) {
+            case Native.SQL_TYPE_DATE -> switch (t) {
+                case LocalDateTime d -> d.toLocalDate();
+                case OffsetDateTime d -> d.toLocalDate();
+                case null, default -> x;
+            };
+            case Native.SQL_TYPE_TIME -> switch (t) {
+                case LocalDateTime d -> d.toLocalTime();
+                case OffsetDateTime d -> d.toLocalTime();
+                case null, default -> x;
+            };
+            case Native.SQL_TYPE_TIME_WITH_TIMEZONE -> switch (t) {
+                case LocalDateTime d -> d.toLocalTime();
+                case OffsetDateTime d -> d.toOffsetTime();
+                case null, default -> x;
+            };
+            case Native.SQL_TYPE_TIMESTAMP, Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE ->
+                    t instanceof LocalDate d ? d.atStartOfDay() : x;
+            default -> x;
+        };
+        return param(v);
+    }
+
     // The ColumnSize of an interval parameter is the length of its string
     // without a sign, with the largest leading field precision (8): "-1-2" is
     // an INTERVAL YEAR(8) TO MONTH, and "-1 02:03:04.500000" is an INTERVAL

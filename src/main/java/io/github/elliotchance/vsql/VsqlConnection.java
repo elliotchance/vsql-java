@@ -14,7 +14,9 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -58,6 +60,7 @@ public final class VsqlConnection extends UnsupportedConnection {
     private int savepoints;
     private final Set<VsqlStatement> statements = new LinkedHashSet<>();
     private final Warnings warnings = new Warnings();
+    private final List<Long> routines = new ArrayList<>();
 
     /**
      * Connects to a database, with SQL_ATTR_VSQL_* connection attributes (see
@@ -475,6 +478,7 @@ public final class VsqlConnection extends UnsupportedConnection {
         }
         error = run(error, () -> Native.disconnect(dbc), () -> Native.freeHandle(Native.SQL_HANDLE_DBC, dbc),
                 () -> Native.freeHandle(Native.SQL_HANDLE_ENV, env));
+        routines.forEach(Native::dropRoutine);
         if (error != null) {
             throw error;
         }
@@ -626,6 +630,55 @@ public final class VsqlConnection extends UnsupportedConnection {
     public Properties getClientInfo() throws SQLException {
         check();
         return new Properties();
+    }
+
+    /**
+     * Registers a custom function: an SQL function that's written in Java (see
+     * {@link VsqlFunction}), until the connection is closed. This isn't part of
+     * JDBC, so it's called with {@code conn.unwrap(VsqlConnection.class)}.
+     *
+     * <p>The function is a CREATE FUNCTION statement whose body is EXTERNAL,
+     * with LANGUAGE C and NO SQL, such as
+     * {@code CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) RETURNS DOUBLE
+     * PRECISION LANGUAGE C NO SQL EXTERNAL} (the same as a custom function in
+     * V, see
+     * https://vsql.readthedocs.io/en/latest/language-v.html#custom-functions).
+     *
+     * @param createFunction the CREATE FUNCTION statement
+     * @param function the function
+     * @throws SQLException if the statement isn't valid (42601) or isn't
+     *     supported (0A000), or a function with the same name and parameter
+     *     types already exists (42723)
+     */
+    public synchronized void createFunction(String createFunction, VsqlFunction function) throws SQLException {
+        check();
+        Objects.requireNonNull(createFunction, "createFunction");
+        Objects.requireNonNull(function, "function");
+        routines.add(Native.createFunction(dbc, createFunction, function, warnings));
+    }
+
+    /**
+     * Registers a virtual table: a table whose rows are provided by Java each
+     * time it's read (see {@link VsqlVirtualTable}), until the connection is
+     * closed. This isn't part of JDBC, so it's called with
+     * {@code conn.unwrap(VsqlConnection.class)}.
+     *
+     * <p>The table is a CREATE VIRTUAL TABLE statement, which only has the
+     * name of the table and the name and type of each column, such as
+     * {@code CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5,
+     * 2), organic BOOLEAN, picked DATE)} (the same as a virtual table in V,
+     * see https://vsql.readthedocs.io/en/latest/language-v.html#virtual-tables).
+     *
+     * @param createVirtualTable the CREATE VIRTUAL TABLE statement
+     * @param table provides the rows
+     * @throws SQLException if the statement isn't valid (42601), the table
+     *     already exists (42P07), or it's in INFORMATION_SCHEMA (42501)
+     */
+    public synchronized void createVirtualTable(String createVirtualTable, VsqlVirtualTable table) throws SQLException {
+        check();
+        Objects.requireNonNull(createVirtualTable, "createVirtualTable");
+        Objects.requireNonNull(table, "table");
+        routines.add(Native.createVirtualTable(dbc, createVirtualTable, table, warnings));
     }
 
     @Override

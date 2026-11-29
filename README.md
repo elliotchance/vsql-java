@@ -307,11 +307,11 @@ while (rs.next()) {
 }
 ```
 
-vsql doesn't have stored procedures, user-defined functions or types,
-privileges or pseudo columns, so `getProcedures()`, `getFunctions()`,
-`getUDTs()`, `getTablePrivileges()` and the others like them return a result
-set without rows. So does `getIndexInfo()`, since libvsql doesn't describe
-indexes yet.
+vsql doesn't have stored procedures, user-defined types, privileges or pseudo
+columns, so `getProcedures()`, `getFunctions()`, `getUDTs()`,
+`getTablePrivileges()` and the others like them return a result set without
+rows (libvsql doesn't describe custom functions either). So does
+`getIndexInfo()`, since libvsql doesn't describe indexes yet.
 
 `VsqlDatabaseMetaData`
 (`conn.getMetaData().unwrap(VsqlDatabaseMetaData.class)`) also has how libvsql
@@ -319,6 +319,105 @@ was built (`getBuildCommit()`, `getBuildDate()`, `getVVersion()`, `getVCommit()`
 `getCCompiler()`, `getOperatingSystem()` and `getMachine()`) and the file
 format versions of the database (`getFileReadVersion()` and
 `getFileWriteVersion()`).
+
+## Custom functions
+
+A custom function is an SQL function that's written in Java. It isn't part of
+JDBC, so it's registered on a `VsqlConnection`
+(`conn.unwrap(VsqlConnection.class)`) with a `CREATE FUNCTION` statement, until
+the connection is closed (the same as a
+[custom function](https://vsql.readthedocs.io/en/latest/language-v.html#custom-functions)
+in V):
+
+```java
+conn.unwrap(VsqlConnection.class).createFunction(
+        "CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) RETURNS DOUBLE PRECISION "
+                + "LANGUAGE C NO SQL EXTERNAL", args -> {
+    double amount = args.getDouble(1);
+    if (args.wasNull()) {
+        return null;
+    }
+    if (amount < 0) {
+        throw new SQLException("amount is negative", "22003");
+    }
+    return Math.round(amount / 0.05) * 0.05;
+});
+
+ResultSet rs = conn.createStatement().executeQuery(
+        "SELECT product_name, no_pennies(price) AS total FROM products");
+```
+
+- The function's body is `EXTERNAL`, so the statement must have `LANGUAGE C`
+  (the language of libvsql, which calls the Java function) and `NO SQL`. It
+  can also be `RETURNS NULL ON NULL INPUT`, so the function isn't called when
+  an argument is NULL (the result is NULL), rather than the default
+  `CALLED ON NULL INPUT`.
+- The arguments are got with the getters of `VsqlArguments`, which are the
+  same as a `ResultSet`'s for a column of the parameter's type: `getObject(1)`
+  is an `Integer` for an `INTEGER` parameter, a `BigDecimal` for a `NUMERIC`,
+  a `java.sql.Date` for a `DATE`, and so on (see [Types](#types)), and
+  `wasNull()` is true after a NULL.
+- The result is cast to the return type in the same way as a parameter of
+  `setObject`, and null is NULL. A datetime is converted to the return type
+  first (such as the date of an `OffsetDateTime` for a `DATE`), since a string
+  with a UTC offset can't be cast to a `DATE` or `TIME`.
+- A call's arguments are matched to the parameter types without widening them,
+  so an `INTEGER` argument doesn't match a `SMALLINT` parameter, and a `?`
+  argument needs a `CAST` (such as `no_pennies(CAST(? AS DOUBLE PRECISION))`).
+- A function without parameters can't return a `DECIMAL` or `NUMERIC` (it's
+  SQLSTATE `0A000`), since that crashes libvsql
+  ([vsql#1938](https://github.com/elliotchance/vsql/issues/1938)). A `DECFLOAT`
+  parameter or return type without a precision has a precision of 0
+  ([vsql#1946](https://github.com/elliotchance/vsql/issues/1946)), so give it
+  one, such as `DECFLOAT(16)`.
+- If the function throws an exception, the statement fails with the SQLSTATE
+  of its `SQLException` (or `38000`, external routine exception, for any other
+  exception), and the exception is the cause of the statement's
+  `SQLException`.
+- The function runs on the thread that's executing the statement, which holds
+  libvsql's lock on the connection, so it can't use a connection (any vsql
+  connection) while it runs. That's an `IllegalStateException` (so the
+  statement fails with `38000`), rather than waiting for the statement forever.
+
+## Virtual tables
+
+A virtual table is a table whose rows are provided by Java each time it's read.
+Like a custom function, it's registered on a `VsqlConnection` until the
+connection is closed (the same as a
+[virtual table](https://vsql.readthedocs.io/en/latest/language-v.html#virtual-tables)
+in V), with a `CREATE VIRTUAL TABLE` statement that has the name and type of
+each column:
+
+```java
+conn.unwrap(VsqlConnection.class).createVirtualTable(
+        "CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), organic BOOLEAN, picked DATE)",
+        (rows, batch) -> {
+    rows.add("Apple", "0.42", true, LocalDate.of(2026, 11, 20));
+    rows.add("Banana", "0.28", false, LocalDate.of(2026, 11, 25));
+    rows.add("Avocado", "1.67", true, null);
+    rows.end();
+});
+
+ResultSet rs = conn.createStatement().executeQuery(
+        "SELECT name, price, picked FROM produce WHERE organic ORDER BY price");
+while (rs.next()) {
+    System.out.println(rs.getString("name") + " " + rs.getString("price") + " " + rs.getString("picked"));
+}
+// Apple 0.42 2026-11-20
+// Avocado 1.67 null
+```
+
+Each price is set and read as a string, which keeps the two decimal places of
+the `NUMERIC(5, 2)`.
+
+- Each time the table is read, `read` is called again and again (with a
+  `batch` of 0, then 1, and so on) until it calls `rows.end()`, so a large table
+  can be provided in batches without keeping any state between the calls.
+- The values of a row are cast to the types of the columns in the same way as
+  a function's result (so a datetime is converted to its column's type first),
+  and a column that's null (or isn't given) is NULL.
+- An exception fails the statement that reads the table in the same way as a
+  custom function, and it can't use a connection while it runs either.
 
 ## What isn't supported
 
