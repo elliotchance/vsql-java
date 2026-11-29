@@ -110,6 +110,12 @@ final class Native {
     static final short SQL_SAVEPOINT_NAME_ROLLBACK = 2;
     static final short SQL_SAVEPOINT_NAME_RELEASE = 4;
     static final int SQL_ATTR_SAVEPOINT_NAME = 10027;
+    static final int SQL_ATTR_VSQL_LOCK_TIMEOUT = 11100;
+    static final int SQL_ATTR_VSQL_CREATE_INDEX_TIMEOUT = 11101;
+    static final int SQL_ATTR_VSQL_ISOLATION_LEVEL = 11102;
+    static final int SQL_ATTR_VSQL_CACHE_SIZE = 11103;
+    static final int SQL_ATTR_VSQL_PAGE_SIZE = 11104;
+    static final int SQL_ATTR_VSQL_FULL_FSYNC = 11105;
 
     static final int SQL_TRANSACTION_READ_ONLY = 1;
     static final int SQL_TRANSACTION_READ_WRITE = 2;
@@ -663,6 +669,17 @@ final class Native {
                 SQL_HANDLE_DBC, dbc, warnings);
     }
 
+    /**
+     * Sets an SQLINTEGER connection attribute, such as one of the
+     * SQL_ATTR_VSQL_* options, which can only be set before connecting.
+     */
+    static void setConnectAttr(int dbc, int attribute, int value, Warnings warnings) throws SQLException {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment v = arena.allocateFrom(JAVA_INT, value);
+            call(() -> (short) SET_CONNECT_ATTR.invokeExact(dbc, attribute, v, 0), SQL_HANDLE_DBC, dbc, warnings);
+        }
+    }
+
     static void startTran(int dbc, int accessMode, int isolationLevel, Warnings warnings) throws SQLException {
         call(() -> (short) START_TRAN.invokeExact(SQL_HANDLE_DBC, dbc, accessMode, isolationLevel),
                 SQL_HANDLE_DBC, dbc, warnings);
@@ -1033,11 +1050,12 @@ final class Native {
                             ind.set(JAVA_INT, 0, bytes.length == 0 ? SQL_NTS : bytes.length);
                         }
                         case byte[] b -> {
-                            // A binary string can be empty (unlike a
-                            // character string).
+                            // A length must be greater than zero, so an
+                            // empty binary string is null terminated (its
+                            // first octet is 0), like an empty string.
                             value = arena.allocateFrom(JAVA_BYTE, b.length == 0 ? new byte[1] : b);
                             bufferLength = b.length;
-                            ind.set(JAVA_INT, 0, b.length);
+                            ind.set(JAVA_INT, 0, b.length == 0 ? SQL_NTS : b.length);
                         }
                         default -> throw new IllegalArgumentException("vsql: parameter " + p.value());
                     }

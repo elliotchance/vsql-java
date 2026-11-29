@@ -34,8 +34,28 @@ import java.util.logging.Logger;
  * {@link Connection#setReadOnly(boolean)}.</li>
  * <li>{@code transactionIsolation}: {@code READ_UNCOMMITTED},
  * {@code READ_COMMITTED} (the default), {@code REPEATABLE_READ} or
- * {@code SERIALIZABLE}, see {@link Connection#setTransactionIsolation(int)}.</li>
+ * {@code SERIALIZABLE}, see {@link Connection#setTransactionIsolation(int)}.
+ * It's the {@code isolationLevel} if that's set.</li>
+ * <li>{@code lockTimeout}: the milliseconds that a SERIALIZABLE transaction
+ * waits for another connection, then it's SQLSTATE 40001 (5000 by default).
+ * 0 doesn't wait.</li>
+ * <li>{@code createIndexTimeout}: the milliseconds that CREATE INDEX waits,
+ * then it's SQLSTATE 55P03 (60000 by default).</li>
+ * <li>{@code isolationLevel}: vsql's default isolation level, which is the
+ * isolation level of the statements that are executed with auto-commit on
+ * ({@code SERIALIZABLE} by default, with the same values as
+ * {@code transactionIsolation}).</li>
+ * <li>{@code cacheSize}: the pages of the file that are kept in memory (2000
+ * by default). 0 keeps none.</li>
+ * <li>{@code pageSize}: the size of a page in octets, from 17 to 65535 (4096
+ * by default). It's only used for a new file or {@code :memory:}.</li>
+ * <li>{@code fullFsync}: {@code true} to sync with {@code F_FULLFSYNC} on
+ * macOS, or {@code false} (the default).</li>
  * </ul>
+ *
+ * <p>The last six are vsql's connection options, which are set before
+ * connecting. A value that vsql doesn't allow (such as a negative timeout) is
+ * an error when connecting (SQLSTATE HY024).
  *
  * <p>An invalid value, or an unknown property in the URL, is an error
  * (SQLSTATE 08001). An unknown property in the {@link Properties} is ignored,
@@ -86,7 +106,7 @@ public final class VsqlDriver implements Driver {
             throw Errors.sql("08001", "vsql: the URL has no database (such as jdbc:vsql:test.vsql)");
         }
 
-        VsqlConnection conn = new VsqlConnection(url, properties.database);
+        VsqlConnection conn = new VsqlConnection(url, properties.database, properties.attributes());
         return configure(conn, () -> {
             if (properties.has(ConnectionProperties.AUTO_COMMIT)) {
                 conn.setAutoCommit(properties.autoCommit());
@@ -94,7 +114,8 @@ public final class VsqlDriver implements Driver {
             if (properties.has(ConnectionProperties.READ_ONLY)) {
                 conn.setReadOnly(properties.readOnly());
             }
-            if (properties.has(ConnectionProperties.TRANSACTION_ISOLATION)) {
+            if (properties.has(ConnectionProperties.TRANSACTION_ISOLATION)
+                    || properties.has(ConnectionProperties.ISOLATION_LEVEL)) {
                 conn.setTransactionIsolation(properties.transactionIsolation());
             }
         });
