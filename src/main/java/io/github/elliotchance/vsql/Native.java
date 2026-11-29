@@ -17,11 +17,17 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.locks.LockSupport;
@@ -45,6 +51,7 @@ final class Native {
     // The constants from libvsql.h.
     static final short SQL_SUCCESS = 0;
     static final short SQL_SUCCESS_WITH_INFO = 1;
+    static final short SQL_ERROR = -1;
     static final short SQL_NO_DATA = 100;
     static final short SQL_INVALID_HANDLE = -2;
     static final int SQL_NULL_DATA = -1;
@@ -222,6 +229,28 @@ final class Native {
     private static final MethodHandle PRIMARY_KEYS;
     private static final MethodHandle FOREIGN_KEYS;
     private static final MethodHandle SPECIAL_COLUMNS;
+    private static final MethodHandle CREATE_FUNCTION;
+    private static final MethodHandle DESCRIBE_ARGUMENT;
+    private static final MethodHandle GET_ARGUMENT;
+    private static final MethodHandle SET_RESULT;
+    private static final MethodHandle SET_ERROR;
+    private static final MethodHandle CREATE_VIRTUAL_TABLE;
+    private static final MethodHandle SET_COLUMN;
+    private static final MethodHandle ADD_ROW;
+    private static final MethodHandle END_TABLE;
+
+    // The C functions of every custom function (a VSQLFUNCTION) and virtual
+    // table (a VSQLTABLEFUNCTION), see function and table. Their UserData is
+    // the key of the VsqlFunction or VsqlVirtualTable in ROUTINES.
+    private static final MemorySegment FUNCTION;
+    private static final MemorySegment TABLE;
+    private static final Map<Long, Object> ROUTINES = new ConcurrentHashMap<>();
+    private static final AtomicLong LAST_ROUTINE = new AtomicLong();
+
+    // RUNNING is set while a custom function or virtual table runs on the
+    // thread, and CAUSE is the exception that it failed with, see routine.
+    private static final ThreadLocal<Boolean> RUNNING = new ThreadLocal<>();
+    private static final ThreadLocal<Throwable> CAUSE = new ThreadLocal<>();
 
     // libvsql reads the value of SQL_ATTR_AUTOCOMMIT after SQLSetConnectAttr
     // returns, so it's never freed.
@@ -283,6 +312,20 @@ final class Native {
                 ADDRESS, JAVA_SHORT, ADDRESS, JAVA_SHORT, ADDRESS, JAVA_SHORT, ADDRESS, JAVA_SHORT);
         SPECIAL_COLUMNS = handle(linker, lib, "SQLSpecialColumns", JAVA_INT, JAVA_SHORT, ADDRESS, JAVA_SHORT,
                 ADDRESS, JAVA_SHORT, ADDRESS, JAVA_SHORT, JAVA_SHORT, JAVA_SHORT);
+        CREATE_FUNCTION = handle(linker, lib, "VSQLCreateFunction", JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS);
+        DESCRIBE_ARGUMENT = handle(linker, lib, "VSQLDescribeArgument", JAVA_INT, JAVA_SHORT, ADDRESS, ADDRESS,
+                ADDRESS);
+        GET_ARGUMENT = handle(linker, lib, "VSQLGetArgument", JAVA_INT, JAVA_SHORT, JAVA_SHORT, ADDRESS, JAVA_INT,
+                ADDRESS);
+        SET_RESULT = handle(linker, lib, "VSQLSetResult", JAVA_INT, JAVA_SHORT, ADDRESS, JAVA_INT);
+        SET_ERROR = handle(linker, lib, "VSQLSetError", JAVA_INT, ADDRESS, ADDRESS, JAVA_SHORT);
+        CREATE_VIRTUAL_TABLE = handle(linker, lib, "VSQLCreateVirtualTable", JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS,
+                ADDRESS);
+        SET_COLUMN = handle(linker, lib, "VSQLSetColumn", JAVA_INT, JAVA_SHORT, JAVA_SHORT, ADDRESS, JAVA_INT);
+        ADD_ROW = handle(linker, lib, "VSQLAddRow", JAVA_INT);
+        END_TABLE = handle(linker, lib, "VSQLEndTable", JAVA_INT);
+        FUNCTION = upcall(linker, "function", JAVA_SHORT);
+        TABLE = upcall(linker, "table", JAVA_INT);
 
         // libvsql initializes itself (and its garbage collector) in the first
         // routine that's called, if it wasn't when it was loaded (see load).
@@ -366,6 +409,18 @@ final class Native {
      * IllegalStateException.
      */
     static short call(Downcall downcall) {
+        if (RUNNING.get() != null) {
+            throw new IllegalStateException(
+                    "vsql: a custom function or virtual table can't use a connection while it runs");
+        }
+        return invoke(downcall);
+    }
+
+    /**
+     * Calls a libvsql routine (like call), even while a custom function or
+     * virtual table runs.
+     */
+    private static short invoke(Downcall downcall) {
         try {
             return downcall.invoke();
         } catch (Throwable t) {
@@ -489,7 +544,15 @@ final class Native {
      */
     private static SQLException diagnostics(short handleType, int handle) {
         SQLException first = records(handleType, handle, false);
-        return first == null ? Errors.sql("HY000", "unknown error") : first;
+        SQLException e = first == null ? Errors.sql("HY000", "unknown error") : first;
+        // The exception of a custom function or virtual table that failed
+        // while the routine ran.
+        Throwable cause = CAUSE.get();
+        if (cause != null) {
+            CAUSE.remove();
+            e.initCause(cause);
+        }
+        return e;
     }
 
     /**
@@ -1025,45 +1088,12 @@ final class Native {
                 for (int i = 0; i < params.length; i++) {
                     Param p = params[i];
                     MemorySegment ind = inds.asSlice((long) i * JAVA_INT.byteSize(), JAVA_INT.byteSize());
-                    MemorySegment value;
-                    int bufferLength;
-                    switch (p.value()) {
-                        case null -> {
-                            ind.set(JAVA_INT, 0, SQL_NULL_DATA);
-                            value = MemorySegment.NULL;
-                            bufferLength = 0;
-                        }
-                        case Long l -> {
-                            value = arena.allocateFrom(JAVA_LONG, l);
-                            bufferLength = 8;
-                        }
-                        case Double d -> {
-                            value = arena.allocateFrom(JAVA_DOUBLE, d);
-                            bufferLength = 8;
-                        }
-                        case String s -> {
-                            byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-                            value = arena.allocateFrom(JAVA_BYTE, bytes.length == 0 ? new byte[1] : bytes);
-                            bufferLength = bytes.length;
-                            // A length must be greater than zero, an empty
-                            // string is given null terminated.
-                            ind.set(JAVA_INT, 0, bytes.length == 0 ? SQL_NTS : bytes.length);
-                        }
-                        case byte[] b -> {
-                            // A length must be greater than zero, so an
-                            // empty binary string is null terminated (its
-                            // first octet is 0), like an empty string.
-                            value = arena.allocateFrom(JAVA_BYTE, b.length == 0 ? new byte[1] : b);
-                            bufferLength = b.length;
-                            ind.set(JAVA_INT, 0, b.length == 0 ? SQL_NTS : b.length);
-                        }
-                        default -> throw new IllegalArgumentException("vsql: parameter " + p.value());
-                    }
+                    HostValue h = hostValue(arena, p.value());
+                    ind.set(JAVA_INT, 0, h.indicator());
                     short number = (short) (i + 1);
-                    MemorySegment v = value;
-                    int n = bufferLength;
                     call(() -> (short) BIND_PARAMETER.invokeExact(stmt, number, SQL_PARAM_MODE_IN,
-                            p.valueType(), p.parameterType(), p.columnSize(), p.decimalDigits(), v, n, ind),
+                            p.valueType(), p.parameterType(), p.columnSize(), p.decimalDigits(), h.value(),
+                            h.length(), ind),
                             SQL_HANDLE_STMT, stmt);
                 }
                 call(() -> (short) EXECUTE.invokeExact(stmt), SQL_HANDLE_STMT, stmt, warnings);
@@ -1073,6 +1103,34 @@ final class Native {
                 }
             }
         }
+    }
+
+    /**
+     * The value of a Param (see Param) in memory, with its length in octets
+     * and its StrLen_or_Ind.
+     */
+    private record HostValue(MemorySegment value, int length, int indicator) {
+    }
+
+    private static HostValue hostValue(Arena arena, Object value) {
+        return switch (value) {
+            case null -> new HostValue(MemorySegment.NULL, 0, SQL_NULL_DATA);
+            case Long l -> new HostValue(arena.allocateFrom(JAVA_LONG, l), 8, 0);
+            case Double d -> new HostValue(arena.allocateFrom(JAVA_DOUBLE, d), 8, 0);
+            case String s -> octets(arena, s.getBytes(StandardCharsets.UTF_8));
+            case byte[] b -> octets(arena, b);
+            default -> throw new IllegalArgumentException("vsql: parameter " + value);
+        };
+    }
+
+    /**
+     * A character string (in UTF-8) or a binary string. Its length must be
+     * greater than zero, so an empty string is null terminated (its first
+     * octet is 0).
+     */
+    private static HostValue octets(Arena arena, byte[] b) {
+        return new HostValue(arena.allocateFrom(JAVA_BYTE, b.length == 0 ? new byte[1] : b), b.length,
+                b.length == 0 ? SQL_NTS : b.length);
     }
 
     static long rowCount(int stmt) throws SQLException {
@@ -1149,6 +1207,320 @@ final class Native {
         }
         check(rc, SQL_HANDLE_STMT, stmt, warnings);
         return true;
+    }
+
+    /**
+     * The C function (an upcall stub, which is never freed) that calls the
+     * static method of Native called name, which takes a handle, a SMALLINT
+     * (or an INTEGER if second is JAVA_INT) and the UserData, and returns a
+     * return code.
+     */
+    static MemorySegment upcall(Linker linker, String name, java.lang.foreign.ValueLayout second) {
+        try {
+            MethodHandle target = MethodHandles.lookup().findStatic(Native.class, name,
+                    MethodType.methodType(short.class, int.class, second.carrier(), MemorySegment.class));
+            return linker.upcallStub(target, FunctionDescriptor.of(JAVA_SHORT, JAVA_INT, second, ADDRESS),
+                    Arena.global());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("vsql: Native has no " + name, e);
+        }
+    }
+
+    /**
+     * Registers a custom function (see VsqlConnection.createFunction), and
+     * returns the key that dropRoutine forgets it with.
+     */
+    static long createFunction(int dbc, String createFunction, VsqlFunction function, Warnings warnings)
+            throws SQLException {
+        Prototype p = Prototype.parse(createFunction);
+        short result = p.result().dataType();
+        if (p.parameters() == 0 && (result == SQL_DECIMAL || result == SQL_NUMERIC)) {
+            throw Errors.sql("0A000", "vsql: a custom function without parameters can't return a DECIMAL or NUMERIC,"
+                    + " which crashes libvsql (https://github.com/elliotchance/vsql/issues/1938)");
+        }
+        return createRoutine(dbc, CREATE_FUNCTION, FUNCTION, createFunction,
+                new Function(function, p.result(), new AtomicReference<>()), warnings);
+    }
+
+    /**
+     * A custom function, with its return type, and the types of its
+     * parameters once a call has described them (see VsqlArguments).
+     */
+    private record Function(VsqlFunction function, Column result, AtomicReference<Column[]> parameters) {
+    }
+
+    /**
+     * A virtual table, with the types of its columns, which are known after
+     * it's created.
+     */
+    private static final class Table {
+        final VsqlVirtualTable table;
+        volatile short[] types = new short[0];
+
+        Table(VsqlVirtualTable table) {
+            this.table = table;
+        }
+    }
+
+    /**
+     * Registers a virtual table (see VsqlConnection.createVirtualTable), and
+     * returns the key that dropRoutine forgets it with.
+     */
+    static long createVirtualTable(int dbc, String createVirtualTable, VsqlVirtualTable table, Warnings warnings)
+            throws SQLException {
+        Table t = new Table(table);
+        long key = createRoutine(dbc, CREATE_VIRTUAL_TABLE, TABLE, createVirtualTable, t, warnings);
+        t.types = columnTypes(dbc, createVirtualTable);
+        return key;
+    }
+
+    /**
+     * The types of the columns of a virtual table that was created, from
+     * preparing SELECT * FROM the table (libvsql has checked its CREATE VIRTUAL
+     * TABLE).
+     */
+    private static short[] columnTypes(int dbc, String createVirtualTable) throws SQLException {
+        String name = createVirtualTable.substring(createVirtualTable.toUpperCase(Locale.ROOT).indexOf("TABLE") + 5,
+                createVirtualTable.indexOf('(')).trim().replaceFirst("(?i)^IF\\s+NOT\\s+EXISTS\\s+", "");
+        int stmt = allocHandle(SQL_HANDLE_STMT, SQL_HANDLE_DBC, dbc);
+        try {
+            prepare(stmt, "SELECT * FROM " + name, null);
+            short[] types = new short[numResultCols(stmt)];
+            for (int i = 0; i < types.length; i++) {
+                types[i] = describeCol(stmt, i + 1).dataType();
+            }
+            return types;
+        } finally {
+            freeHandle(SQL_HANDLE_STMT, stmt);
+        }
+    }
+
+    /**
+     * Calls VSQLCreateFunction or VSQLCreateVirtualTable (create) with the
+     * C function (FUNCTION or TABLE), and the key of routine in ROUTINES as
+     * its UserData.
+     */
+    private static long createRoutine(int dbc, MethodHandle create, MemorySegment function, String text,
+            Object routine, Warnings warnings) throws SQLException {
+        long key = LAST_ROUTINE.incrementAndGet();
+        ROUTINES.put(key, routine);
+        Arena arena = Arena.ofConfined();
+        try {
+            MemorySegment t = arena.allocateFrom(text);
+            MemorySegment userData = MemorySegment.ofAddress(key);
+            call(() -> (short) create.invokeExact(dbc, t, (short) SQL_NTS, function, userData), SQL_HANDLE_DBC, dbc,
+                    warnings);
+        } catch (SQLException e) {
+            ROUTINES.remove(key);
+            throw e;
+        } finally {
+            arena.close();
+        }
+        return key;
+    }
+
+    /**
+     * Forgets a custom function or virtual table after its connection is
+     * disconnected (when libvsql forgets it).
+     */
+    static void dropRoutine(long key) {
+        ROUTINES.remove(key);
+    }
+
+    /** The C function of every custom function, see FUNCTION. */
+    private static short function(int call, short argumentCount, MemorySegment userData) {
+        return routine(call, () -> {
+            Function f = (Function) ROUTINES.get(userData.address());
+            Object result = f.function().call(new VsqlArguments(call, argumentCount, f.parameters()));
+            Param p = Values.param(result, f.result().dataType());
+            Arena arena = Arena.ofConfined();
+            try {
+                HostValue h = hostValue(arena, p.value());
+                checkRoutine(invoke(() -> (short) SET_RESULT.invokeExact(call, p.valueType(), h.value(), h.indicator())));
+            } finally {
+                arena.close();
+            }
+        });
+    }
+
+    /** The C function of every virtual table, see TABLE. */
+    private static short table(int table, int batch, MemorySegment userData) {
+        return routine(table, () -> {
+            Table t = (Table) ROUTINES.get(userData.address());
+            t.table.read(new VsqlRows(table, t.types), batch);
+        });
+    }
+
+    /**
+     * Runs a custom function or virtual table, and returns its return code. It
+     * can't use a connection while it runs (see call), which would wait for
+     * the statement that's running it forever. If it fails, the statement
+     * fails with the exception condition of its SQLException (or 38000,
+     * external routine exception, for any other exception, or an SQLSTATE that
+     * isn't an exception condition), and the exception is the cause of the
+     * statement's SQLException (see diagnostics). An exception can't be
+     * thrown back to libvsql, so every one is caught.
+     */
+    private static short routine(int handle, Call body) {
+        RUNNING.set(Boolean.TRUE);
+        CAUSE.remove();
+        try {
+            body.run();
+            return SQL_SUCCESS;
+        } catch (Throwable t) {
+            // A VSQL routine that failed has already set the exception
+            // condition.
+            if (!(t instanceof RoutineFailed)) {
+                CAUSE.set(t);
+                String sqlstate = t instanceof SQLException e && isException(e.getSQLState()) ? e.getSQLState()
+                        : "38000";
+                String message = t.getMessage() == null ? t.toString() : t.getMessage();
+                Arena arena = Arena.ofConfined();
+                try {
+                    MemorySegment state = arena.allocateFrom(sqlstate);
+                    MemorySegment text = arena.allocateFrom(message);
+                    invoke(() -> (short) SET_ERROR.invokeExact(handle, state, text, (short) SQL_NTS));
+                } finally {
+                    arena.close();
+                }
+            }
+            return SQL_ERROR;
+        } finally {
+            RUNNING.remove();
+        }
+    }
+
+    /**
+     * Whether an SQLSTATE is an exception condition that a custom function or
+     * virtual table can raise: 5 digits or upper case letters, other than the
+     * classes 00 (successful completion), 01 (warning) and 02 (no data).
+     */
+    static boolean isException(String sqlstate) {
+        return sqlstate != null && sqlstate.matches("[0-9A-Z]{5}") && !sqlstate.matches("0[0-2].*");
+    }
+
+    /**
+     * The error of a VSQL routine that failed: the statement fails with the
+     * exception condition that libvsql has set for the call or read, if the
+     * custom function or virtual table throws it.
+     */
+    static final class RoutineFailed extends SQLException {
+        private static final long serialVersionUID = 1L;
+
+        RoutineFailed() {
+            super("vsql: the custom function or virtual table failed, see the statement's exception", "38000");
+        }
+    }
+
+    /** Throws for a VSQL routine that didn't succeed (see RoutineFailed). */
+    private static void checkRoutine(short rc) throws SQLException {
+        switch (rc) {
+            case SQL_SUCCESS, SQL_SUCCESS_WITH_INFO -> {
+            }
+            case SQL_INVALID_HANDLE -> throw Errors.sql("HY010",
+                    "vsql: the arguments of a custom function and the rows of a virtual table can only be used while"
+                            + " it runs");
+            default -> throw new RoutineFailed();
+        }
+    }
+
+    /**
+     * Gets argument n (from 1) of a call of a custom function as a Long,
+     * Double, Float, String or byte[] (see Column.Kind), or null for a NULL.
+     * It's converted from the type of the parameter in the same way as
+     * SQLGetData.
+     */
+    static Object argument(int call, short n, Column.Kind kind) throws SQLException {
+        Arena arena = Arena.ofConfined();
+        try {
+            MemorySegment ind = arena.allocate(JAVA_INT);
+            return switch (kind) {
+                case INTEGER -> {
+                    MemorySegment v = arena.allocate(JAVA_LONG);
+                    yield argument(call, n, SQL_BIGINT, v, ind) == SQL_NULL_DATA ? null : (Object) v.get(JAVA_LONG, 0);
+                }
+                case DOUBLE -> {
+                    MemorySegment v = arena.allocate(JAVA_DOUBLE);
+                    yield argument(call, n, SQL_DOUBLE, v, ind) == SQL_NULL_DATA ? null
+                            : (Object) v.get(JAVA_DOUBLE, 0);
+                }
+                case REAL -> {
+                    MemorySegment v = arena.allocate(JAVA_FLOAT);
+                    yield argument(call, n, SQL_REAL, v, ind) == SQL_NULL_DATA ? null : (Object) v.get(JAVA_FLOAT, 0);
+                }
+                case TEXT -> {
+                    // A string that doesn't fit (with its null terminator) is
+                    // got again with a buffer that it fits in.
+                    MemorySegment v = arena.allocate(256);
+                    int length = argument(call, n, SQL_CHAR, v, ind);
+                    if (length >= v.byteSize()) {
+                        v = arena.allocate(length + 1L);
+                        length = argument(call, n, SQL_CHAR, v, ind);
+                    }
+                    yield length == SQL_NULL_DATA ? null : string(v, length);
+                }
+                case BINARY -> {
+                    MemorySegment v = arena.allocate(256);
+                    int length = argument(call, n, SQL_BINARY, v, ind);
+                    if (length > v.byteSize()) {
+                        v = arena.allocate(length);
+                        length = argument(call, n, SQL_BINARY, v, ind);
+                    }
+                    yield length == SQL_NULL_DATA ? null : v.asSlice(0, length).toArray(JAVA_BYTE);
+                }
+            };
+        } finally {
+            arena.close();
+        }
+    }
+
+    /**
+     * The type of parameter n (from 1) of a call of a custom function (see
+     * VSQLDescribeArgument).
+     */
+    static Column describeArgument(int call, short n) throws SQLException {
+        Arena arena = Arena.ofConfined();
+        try {
+            MemorySegment type = arena.allocate(JAVA_SHORT);
+            MemorySegment size = arena.allocate(JAVA_INT);
+            MemorySegment digits = arena.allocate(JAVA_SHORT);
+            checkRoutine(invoke(() -> (short) DESCRIBE_ARGUMENT.invokeExact(call, n, type, size, digits)));
+            return new Column("", type.get(JAVA_SHORT, 0), size.get(JAVA_INT, 0), digits.get(JAVA_SHORT, 0), true);
+        } finally {
+            arena.close();
+        }
+    }
+
+    /** VSQLGetArgument, which returns the StrLen_or_Ind. */
+    private static int argument(int call, short n, short type, MemorySegment value, MemorySegment ind)
+            throws SQLException {
+        int size = (int) value.byteSize();
+        checkRoutine(invoke(() -> (short) GET_ARGUMENT.invokeExact(call, n, type, value, size, ind)));
+        return ind.get(JAVA_INT, 0);
+    }
+
+    /**
+     * Sets column n (from 1) of the row of a virtual table that's being built
+     * (see VsqlRows.add).
+     */
+    static void setColumn(int table, short n, Param p) throws SQLException {
+        Arena arena = Arena.ofConfined();
+        try {
+            HostValue h = hostValue(arena, p.value());
+            checkRoutine(invoke(() -> (short) SET_COLUMN.invokeExact(table, n, p.valueType(), h.value(), h.indicator())));
+        } finally {
+            arena.close();
+        }
+    }
+
+    /** Adds the row of a virtual table that's being built (see VsqlRows.add). */
+    static void addRow(int table) throws SQLException {
+        checkRoutine(invoke(() -> (short) ADD_ROW.invokeExact(table)));
+    }
+
+    /** Ends the read of a virtual table (see VsqlRows.end). */
+    static void endTable(int table) throws SQLException {
+        checkRoutine(invoke(() -> (short) END_TABLE.invokeExact(table)));
     }
 
     /**

@@ -13,8 +13,8 @@
 # copied, see scripts/build-libvsql.sh: libvsql.c (the C for every OS and
 # architecture in one file), libvsql.h, the Makefile with vsql.mk (the libraries
 # and linker options for each OS and architecture), the files that say which
-# routines the library exports (libvsql.def, .exports and .map), and the
-# licenses.
+# routines the library exports (libvsql.def, .exports and .map), the licenses,
+# and VSQL_VERSION (the release it's from).
 
 set -euo pipefail
 
@@ -42,8 +42,11 @@ if [ -f "$source" ]; then
   source="$(dirname "$(find "$tmp/unzipped" -name libvsql.h | head -1)")"
 fi
 
-# A zip or folder from a release is named vsql-VERSION-amalgamation.
-if [ -z "${version:-}" ]; then
+# The release is in VSQL_VERSION, or a zip or folder from a release is named
+# vsql-VERSION-amalgamation.
+if [ -f "$source/VSQL_VERSION" ]; then
+  version="$(tr -d '[:space:]' < "$source/VSQL_VERSION")"
+elif [ -z "${version:-}" ]; then
   version="$(basename "$source" | sed -n 's/^vsql-\(v.*\)-amalgamation$/\1/p')"
 fi
 
@@ -55,7 +58,7 @@ fi
 rm -rf "$out"
 mkdir -p "$out"
 for name in libvsql.c libvsql.h libvsql.def libvsql.exports libvsql.map \
-  Makefile vsql.mk LICENSE LICENSE-V; do
+  Makefile vsql.mk LICENSE LICENSE-V VSQL_VERSION; do
   if [ ! -f "$source/$name" ]; then
     echo "$source has no $name" >&2
     exit 1
