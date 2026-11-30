@@ -33,8 +33,8 @@ import java.util.logging.Logger;
  * <li>{@code readOnly}: {@code true} or {@code false} (the default), see
  * {@link Connection#setReadOnly(boolean)}.</li>
  * <li>{@code transactionIsolation}: {@code READ_UNCOMMITTED},
- * {@code READ_COMMITTED} (the default), {@code REPEATABLE_READ} or
- * {@code SERIALIZABLE}, see {@link Connection#setTransactionIsolation(int)}.
+ * {@code READ_COMMITTED}, {@code REPEATABLE_READ} or {@code SERIALIZABLE}
+ * (the default), see {@link Connection#setTransactionIsolation(int)}.
  * It's the {@code isolationLevel} if that's set.</li>
  * <li>{@code lockTimeout}: the milliseconds that a SERIALIZABLE transaction
  * waits for another connection, then it's SQLSTATE 40001 (5000 by default).

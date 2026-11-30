@@ -55,7 +55,7 @@ DriverManager.getConnection("jdbc:vsql:test.vsql;readOnly=true;autoCommit=false"
 |------------------------|-------------------------------------------------------------------------|------------------|
 | `autoCommit`           | `true`, `false`                                                         | `true`           |
 | `readOnly`             | `true`, `false`                                                         | `false`          |
-| `transactionIsolation` | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `READ_COMMITTED` (or `isolationLevel`) |
+| `transactionIsolation` | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `SERIALIZABLE` (or `isolationLevel`) |
 | `lockTimeout`          | milliseconds, `0` doesn't wait                                          | `5000`           |
 | `createIndexTimeout`   | milliseconds                                                            | `60000`          |
 | `isolationLevel`       | `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` | `SERIALIZABLE`   |
@@ -126,18 +126,23 @@ failure) also ends it, and the next statement starts a new one. `COMMIT` and
 `ROLLBACK` can't be executed as SQL: use `commit()` and `rollback()`.
 
 Each transaction has the isolation level of `conn.setTransactionIsolation()`
-(`READ COMMITTED` by default, or the `isolationLevel` connection property), and is `READ ONLY` (changing data is SQLSTATE
-`25006`) if `conn.setReadOnly(true)`. vsql runs `READ UNCOMMITTED` as
-`READ COMMITTED` (and it must be read only), and `REPEATABLE READ` as
-`SERIALIZABLE`. vsql's own default is `SERIALIZABLE`, but a `SERIALIZABLE`
-transaction that changes a table makes the other connections that use it wait
-for it to finish (for up to 5 seconds by default, see `lockTimeout`, then it's
-SQLSTATE `40001`), so the driver's default is `READ COMMITTED`. Statements that
-are executed with auto-commit on are also `READ ONLY` if
-`conn.setReadOnly(true)`, but they have vsql's default isolation level
-(`SERIALIZABLE`, unless `isolationLevel` changes it), since a `READ COMMITTED` statement that changes
-data fails straight away (SQLSTATE `40001`) when another connection is changing
-data, rather than waiting for it.
+(`SERIALIZABLE` by default, or the `isolationLevel` connection property), and
+is `READ ONLY` (changing data is SQLSTATE `25006`) if `conn.setReadOnly(true)`.
+vsql runs `READ UNCOMMITTED` as `READ COMMITTED` (and it must be read only),
+and `REPEATABLE READ` as `SERIALIZABLE`. Statements that are executed with
+auto-commit on are also `READ ONLY` if `conn.setReadOnly(true)`, and have
+vsql's default isolation level (`SERIALIZABLE`, unless `isolationLevel` changes
+it).
+
+With one connection nothing ever waits. A `SERIALIZABLE` transaction only
+waits for another connection's transaction on the same file: vsql allows one
+`READ WRITE` `SERIALIZABLE` transaction at a time, and the others wait for up
+to `lockTimeout` (5 seconds), then fail with SQLSTATE `40001`. Connections in
+separate threads or processes just take turns, but two connections used from
+the same thread while one holds a write transaction always time out. An app
+that shares a file with long transactions can use `READ_COMMITTED`, which
+never waits, but its commit fails straight away with `40001` if a
+`SERIALIZABLE` transaction is changing data. Either way, retry on `40001`.
 
 ## Positioned updates
 

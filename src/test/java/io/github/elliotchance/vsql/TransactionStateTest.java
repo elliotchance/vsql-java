@@ -74,6 +74,9 @@ class TransactionStateTest {
                 s.execute("INSERT INTO r (x) VALUES (1)");
             }
 
+            // READ COMMITTED doesn't wait for the other connection.
+            c1.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            c2.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             c1.setAutoCommit(false);
             c2.setAutoCommit(false);
             try (Statement s1 = c1.createStatement(); Statement s2 = c2.createStatement()) {

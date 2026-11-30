@@ -97,11 +97,11 @@ final class ConnectionProperties {
 
     /**
      * A Connection.TRANSACTION_* level, which is the isolationLevel if it's
-     * given, otherwise READ COMMITTED.
+     * given, otherwise SERIALIZABLE.
      */
     int transactionIsolation() throws SQLException {
         String name = has(TRANSACTION_ISOLATION) ? TRANSACTION_ISOLATION : ISOLATION_LEVEL;
-        return values.containsKey(name) ? isolation(name) : Connection.TRANSACTION_READ_COMMITTED;
+        return values.containsKey(name) ? isolation(name) : Connection.TRANSACTION_SERIALIZABLE;
     }
 
     /**
@@ -169,7 +169,7 @@ final class ConnectionProperties {
         return new DriverPropertyInfo[] {
             info(AUTO_COMMIT, "true", "Each statement is committed when it finishes.", "true", "false"),
             info(READ_ONLY, "false", "Changing data is an error (SQLSTATE 25006).", "true", "false"),
-            info(TRANSACTION_ISOLATION, "READ_COMMITTED", "The isolation level of a transaction (the isolationLevel if"
+            info(TRANSACTION_ISOLATION, "SERIALIZABLE", "The isolation level of a transaction (the isolationLevel if"
                     + " it's set).", ISOLATION_NAMES.toArray(new String[0])),
             info(LOCK_TIMEOUT, "5000", "Milliseconds that a SERIALIZABLE transaction waits for another connection"
                     + " (then it's SQLSTATE 40001). 0 doesn't wait."),

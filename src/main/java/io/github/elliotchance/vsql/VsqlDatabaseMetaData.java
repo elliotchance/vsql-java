@@ -200,7 +200,7 @@ public final class VsqlDatabaseMetaData extends UnsupportedDatabaseMetaData {
 
     @Override
     public int getDefaultTransactionIsolation() {
-        return Connection.TRANSACTION_READ_COMMITTED;
+        return Connection.TRANSACTION_SERIALIZABLE;
     }
 
     /**

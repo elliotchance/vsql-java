@@ -62,12 +62,12 @@ class ConnectionOptionsTest {
     void isolationLevel() throws SQLException {
         // It's also the default isolation level of a transaction, unless
         // transactionIsolation is given.
-        try (Connection c = DriverManager.getConnection("jdbc:vsql::memory:;isolationLevel=SERIALIZABLE")) {
-            assertEquals(Connection.TRANSACTION_SERIALIZABLE, c.getTransactionIsolation());
+        try (Connection c = DriverManager.getConnection("jdbc:vsql::memory:;isolationLevel=READ_COMMITTED")) {
+            assertEquals(Connection.TRANSACTION_READ_COMMITTED, c.getTransactionIsolation());
         }
         try (Connection c = DriverManager.getConnection(
-                "jdbc:vsql::memory:;isolationLevel=SERIALIZABLE;transactionIsolation=READ_COMMITTED")) {
-            assertEquals(Connection.TRANSACTION_READ_COMMITTED, c.getTransactionIsolation());
+                "jdbc:vsql::memory:;isolationLevel=READ_COMMITTED;transactionIsolation=SERIALIZABLE")) {
+            assertEquals(Connection.TRANSACTION_SERIALIZABLE, c.getTransactionIsolation());
         }
     }
 

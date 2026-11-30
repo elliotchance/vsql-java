@@ -63,7 +63,7 @@ public final class VsqlDataSource implements DataSource {
 
     /**
      * The transactionIsolation connection property, or null if it isn't set
-     * (which is READ_COMMITTED).
+     * (which is the isolationLevel, or SERIALIZABLE).
      */
     public String getTransactionIsolation() {
         return properties.getProperty(ConnectionProperties.TRANSACTION_ISOLATION);
