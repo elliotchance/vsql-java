@@ -206,7 +206,8 @@ binary string is its octets in hex. vsql doesn't have locators, so a `Blob` or
 
 Parameters are `?`, and each Java type (including the `java.time` types,
 `byte[]`, `Blob`, `Clob`, `Period` and `Duration`) is sent as an SQL type,
-which is cast to the type it's used as. vsql determines the type of each
+which is cast to the type it's used as (a NaN or infinite `double` or
+`float` is SQLSTATE `22003`). vsql determines the type of each
 parameter from where it's used (such as the type of `x` in `x = ?`), which is
 what `getParameterMetaData()` describes.
 
@@ -355,15 +356,21 @@ ResultSet rs = conn.createStatement().executeQuery(
 - The arguments are got with the getters of `VsqlArguments`, which are the
   same as a `ResultSet`'s for a column of the parameter's type: `getObject(1)`
   is an `Integer` for an `INTEGER` parameter, a `BigDecimal` for a `NUMERIC`,
-  a `java.sql.Date` for a `DATE`, and so on (see [Types](#types)), and
-  `wasNull()` is true after a NULL.
+  a `java.sql.Date` for a `DATE`, a `Period` or `Duration` for an `INTERVAL`,
+  and so on (see [Types](#types)), and `wasNull()` is true after a NULL.
 - The result is cast to the return type in the same way as a parameter of
   `setObject`, and null is NULL. A datetime is converted to the return type
   first (such as the date of an `OffsetDateTime` for a `DATE`), since a string
-  with a UTC offset can't be cast to a `DATE` or `TIME`.
+  with a UTC offset can't be cast to a `DATE` or `TIME`. A `Period` or
+  `Duration` is cast to the fields of an `INTERVAL` return type (such as the
+  hours of a `Duration` for an `INTERVAL HOUR`), and a string can be the value
+  (`"1-2"`) or a literal (`"INTERVAL '1-2' YEAR TO MONTH"`). A NaN or infinite
+  `double` or `float` isn't a valid result (it's SQLSTATE `22003`).
 - A call's arguments are matched to the parameter types without widening them,
   so an `INTEGER` argument doesn't match a `SMALLINT` parameter, and a `?`
   argument needs a `CAST` (such as `no_pennies(CAST(? AS DOUBLE PRECISION))`).
+  A `CLOB` parameter also takes a `CHARACTER` or `VARCHAR`, and a `BLOB`
+  parameter a `BINARY` or `VARBINARY`.
 - A function without parameters can't return a `DECIMAL` or `NUMERIC` (it's
   SQLSTATE `0A000`), since that crashes libvsql
   ([vsql#1938](https://github.com/elliotchance/vsql/issues/1938)). A `DECFLOAT`
@@ -378,6 +385,24 @@ ResultSet rs = conn.createStatement().executeQuery(
   libvsql's lock on the connection, so it can't use a connection (any vsql
   connection) while it runs. That's an `IllegalStateException` (so the
   statement fails with `38000`), rather than waiting for the statement forever.
+
+An interval is a `Period` (a year-month interval) or a `Duration` (a day-time
+interval), as it is in a result set:
+
+```java
+conn.unwrap(VsqlConnection.class).createFunction(
+        "CREATE FUNCTION overtime(worked INTERVAL HOUR TO MINUTE) RETURNS INTERVAL HOUR TO MINUTE "
+                + "LANGUAGE C NO SQL RETURNS NULL ON NULL INPUT EXTERNAL", args -> {
+    Duration over = args.getObject(1, Duration.class).minusHours(8);
+    return over.isNegative() ? Duration.ZERO : over;
+});
+
+ResultSet rs = conn.createStatement().executeQuery(
+        "VALUES overtime(INTERVAL '9:30' HOUR TO MINUTE)");
+rs.next();
+System.out.println(rs.getObject(1) + " " + rs.getString(1));
+// PT1H30M 1:30
+```
 
 ## Virtual tables
 

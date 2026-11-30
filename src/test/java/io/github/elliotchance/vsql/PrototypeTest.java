@@ -62,7 +62,27 @@ class PrototypeTest {
             assertEquals(expected[i], Prototype.type(names[i].toLowerCase()).dataType(), names[i]);
         }
         assertEquals(10, Prototype.type("varchar ( 10 )").size());
-        assertNull(Prototype.type("INTERVAL YEAR"));
+    }
+
+    @Test
+    void intervals() {
+        short[] types = {Native.SQL_INTERVAL_YEAR, Native.SQL_INTERVAL_MONTH, Native.SQL_INTERVAL_DAY,
+            Native.SQL_INTERVAL_HOUR, Native.SQL_INTERVAL_MINUTE, Native.SQL_INTERVAL_SECOND,
+            Native.SQL_INTERVAL_YEAR_TO_MONTH, Native.SQL_INTERVAL_DAY_TO_HOUR, Native.SQL_INTERVAL_DAY_TO_MINUTE,
+            Native.SQL_INTERVAL_DAY_TO_SECOND, Native.SQL_INTERVAL_HOUR_TO_MINUTE, Native.SQL_INTERVAL_HOUR_TO_SECOND,
+            Native.SQL_INTERVAL_MINUTE_TO_SECOND};
+        for (short type : types) {
+            String name = "interval " + Interval.qualifier(type).toLowerCase();
+            assertEquals(type, Prototype.type(name).dataType(), name);
+        }
+        // The precisions don't change the type.
+        assertEquals(Native.SQL_INTERVAL_DAY_TO_SECOND, Prototype.type("INTERVAL DAY(2) TO SECOND(3)").dataType());
+        assertEquals(Native.SQL_INTERVAL_SECOND, Prototype.type("INTERVAL SECOND (2, 3)").dataType());
+        assertEquals(Native.SQL_INTERVAL_YEAR_TO_MONTH,
+                Prototype.parse("CREATE FUNCTION f(x INTERVAL SECOND(2, 3)) RETURNS INTERVAL YEAR(3) TO MONTH "
+                        + "LANGUAGE C NO SQL EXTERNAL").result().dataType());
+        assertNull(Prototype.type("INTERVAL"));
+        assertNull(Prototype.type("INTERVAL YEAR TO DAY"));
     }
 
     @Test

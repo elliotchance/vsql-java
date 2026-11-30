@@ -77,7 +77,9 @@ final class Values {
      * A string with a UTC offset can't be cast to a DATE, TIME or TIME WITH
      * TIME ZONE, and a date can't be cast to a TIMESTAMP, so a datetime is
      * converted to the target type first: the date or time of a timestamp (in
-     * its own offset), or the start of the day of a date.
+     * its own offset), or the start of the day of a date. A Period or Duration
+     * is sent as its interval literal, which can be cast to an interval with
+     * other fields (the string in the literal can't).
      */
     static Param param(Object x, short target) throws SQLException {
         Object t = switch (x) {
@@ -107,6 +109,13 @@ final class Values {
             };
             case Native.SQL_TYPE_TIMESTAMP, Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE ->
                     t instanceof LocalDate d ? d.atStartOfDay() : x;
+            case Native.SQL_INTERVAL_YEAR, Native.SQL_INTERVAL_MONTH, Native.SQL_INTERVAL_YEAR_TO_MONTH ->
+                    x instanceof Period p ? "INTERVAL '" + Interval.format(p) + "' YEAR(8) TO MONTH" : x;
+            case Native.SQL_INTERVAL_DAY, Native.SQL_INTERVAL_HOUR, Native.SQL_INTERVAL_MINUTE,
+                    Native.SQL_INTERVAL_SECOND, Native.SQL_INTERVAL_DAY_TO_HOUR, Native.SQL_INTERVAL_DAY_TO_MINUTE,
+                    Native.SQL_INTERVAL_DAY_TO_SECOND, Native.SQL_INTERVAL_HOUR_TO_MINUTE,
+                    Native.SQL_INTERVAL_HOUR_TO_SECOND, Native.SQL_INTERVAL_MINUTE_TO_SECOND ->
+                    x instanceof Duration d ? "INTERVAL '" + Interval.format(d) + "' DAY(8) TO SECOND(6)" : x;
             default -> x;
         };
         return param(v);

@@ -17,14 +17,17 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
+import java.time.Period;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -382,6 +385,82 @@ class CustomFunctionTest {
         }
         create("n(a INTEGER) DATE", args -> null);
         assertNull(query("VALUES n(1)"));
+    }
+
+    @Test
+    void intervalArguments() throws SQLException {
+        List<Object> got = new ArrayList<>();
+        create("f(a INTERVAL YEAR TO MONTH, b INTERVAL DAY(2) TO SECOND(3), c INTERVAL MONTH, d INTERVAL HOUR) "
+                + "INTEGER", args -> {
+                    for (int i = 1; i <= args.size(); i++) {
+                        got.add(args.getObject(i));
+                    }
+                    got.add(args.getString(1));
+                    got.add(args.getString(2));
+                    got.add(args.getObject(2, Duration.class));
+                    return 0;
+                });
+
+        query("VALUES f(INTERVAL '1-2' YEAR TO MONTH, INTERVAL '-3 04:05:06.5' DAY TO SECOND(3), "
+                + "CAST(NULL AS INTERVAL MONTH), CAST(INTERVAL '26' HOUR AS INTERVAL HOUR))");
+
+        Duration ds = Duration.ofDays(3).plusHours(4).plusMinutes(5).plusSeconds(6).plusMillis(500).negated();
+        assertEquals(Arrays.asList(Period.of(1, 2, 0), ds, null, Duration.ofHours(26), "1-02", "-3 04:05:06.500", ds),
+                got);
+    }
+
+    @Test
+    void intervalResults() throws SQLException {
+        // A Period or Duration is cast to the fields of the return type.
+        Duration ds = Duration.ofDays(3).plusHours(4).plusMinutes(5).plusSeconds(6).plusMillis(500);
+        create("ym(a INTEGER) INTERVAL YEAR TO MONTH", args -> Period.of(1, 14, 0));
+        create("months(a INTEGER) INTERVAL MONTH", args -> Period.of(-1, -2, 0));
+        create("ds(a INTEGER) INTERVAL DAY TO SECOND(1)", args -> ds);
+        create("hours() INTERVAL HOUR(3)", args -> ds);
+        create("ms(a INTEGER) INTERVAL MINUTE(4) TO SECOND(1)", args -> Duration.ofSeconds(-90, 500_000_000));
+        // A string is cast to the return type, and can be a literal.
+        create("ym_str(a INTEGER) INTERVAL YEAR TO MONTH", args -> "1-2");
+        create("ds_str(a INTEGER) INTERVAL DAY TO SECOND(1)", args -> "INTERVAL '3 04:05:06.5' DAY TO SECOND");
+        create("ym_bad(a INTEGER) INTERVAL YEAR TO MONTH", args -> Duration.ofHours(1));
+        create("day_bad(a INTEGER) INTERVAL DAY", args -> Period.ofYears(1));
+        create("ym_null(a INTEGER) INTERVAL YEAR", args -> null);
+
+        assertEquals(Period.of(2, 2, 0), query("VALUES ym(1)"));
+        assertEquals(Period.ofMonths(-14), query("VALUES months(1)"));
+        assertEquals(ds, query("VALUES ds(1)"));
+        assertEquals(Duration.ofHours(76), query("VALUES hours()"));
+        assertEquals(Duration.ofSeconds(-89, -500_000_000), query("VALUES ms(1)"));
+        assertEquals(Period.of(1, 2, 0), query("VALUES ym_str(1)"));
+        assertEquals(ds, query("VALUES ds_str(1)"));
+        assertNull(query("VALUES ym_null(1)"));
+        fails("VALUES ym_bad(1)");
+        fails("VALUES day_bad(1)");
+    }
+
+    @Test
+    void largeObjectArguments() throws SQLException {
+        // A character string can be passed to a CLOB parameter, and a binary
+        // string to a BLOB parameter.
+        create("f(c CLOB(10), b BLOB(10)) VARCHAR(20)",
+                args -> args.getString(1) + args.getBytes(2).length);
+
+        assertEquals("ab2", query("VALUES f('ab', X'0102')"));
+        assertEquals("cd1", query("VALUES f(CAST('cd' AS VARCHAR(10)), CAST(X'03' AS VARBINARY(10)))"));
+    }
+
+    @Test
+    void notFinite() throws SQLException {
+        // NaN and infinity aren't REAL or DOUBLE PRECISION values.
+        create("nan(a INTEGER) DOUBLE PRECISION", args -> Double.NaN);
+        create("inf(a INTEGER) REAL", args -> Float.POSITIVE_INFINITY);
+        create("twice(a DOUBLE PRECISION) DOUBLE PRECISION", args -> args.getDouble(1) * 2);
+
+        assertEquals("22003", fails("VALUES nan(1)").getSQLState());
+        assertEquals("22003", fails("VALUES inf(1)").getSQLState());
+        try (java.sql.PreparedStatement ps = conn.prepareStatement("VALUES twice(CAST(? AS DOUBLE PRECISION))")) {
+            ps.setDouble(1, Double.NEGATIVE_INFINITY);
+            assertEquals("22003", assertThrows(SQLException.class, ps::executeQuery).getSQLState());
+        }
     }
 
     @Test
