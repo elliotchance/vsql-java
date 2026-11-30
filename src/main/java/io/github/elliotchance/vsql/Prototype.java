@@ -51,8 +51,10 @@ record Prototype(int parameters, Column result) {
     }
 
     /**
-     * A type, such as "NUMERIC(5, 2)" or "TIME(3) WITH TIME ZONE", or null if
-     * it isn't one.
+     * A type, such as "NUMERIC(5, 2)", "TIME(3) WITH TIME ZONE" or
+     * "INTERVAL DAY(2) TO SECOND(3)", or null if it isn't one. The size and
+     * digits are from the first parentheses (the leading field precision of
+     * an interval), and an interval's type is only its fields.
      */
     static Column type(String text) {
         String name = text.trim().toUpperCase(Locale.ROOT);
@@ -64,7 +66,9 @@ record Prototype(int parameters, Column result) {
             digits = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
             name = name.substring(0, m.start()) + " " + name.substring(m.end());
         }
-        short type = switch (name.trim().replaceAll("\\s+", " ")) {
+        String key = name.trim().replaceAll("\\s+", " ");
+        short type = key.startsWith("INTERVAL ") ? interval(key.substring(9).replaceAll("\\s*\\([^)]*\\)", ""))
+                : switch (key) {
             case "SMALLINT" -> Native.SQL_SMALLINT;
             case "INT", "INTEGER" -> Native.SQL_INTEGER;
             case "BIGINT" -> Native.SQL_BIGINT;
@@ -85,8 +89,18 @@ record Prototype(int parameters, Column result) {
             case "TIME WITH TIME ZONE" -> Native.SQL_TYPE_TIME_WITH_TIMEZONE;
             case "TIMESTAMP", "TIMESTAMP WITHOUT TIME ZONE" -> Native.SQL_TYPE_TIMESTAMP;
             case "TIMESTAMP WITH TIME ZONE" -> Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE;
-            default -> 0;
+            default -> (short) 0;
         };
         return type == 0 ? null : new Column("", type, size, (short) digits, true);
+    }
+
+    /** The type of an interval's fields (such as "DAY TO SECOND"), or 0. */
+    private static short interval(String fields) {
+        for (short type = Native.SQL_INTERVAL_YEAR; type <= Native.SQL_INTERVAL_MINUTE_TO_SECOND; type++) {
+            if (Interval.qualifier(type).equals(fields)) {
+                return type;
+            }
+        }
+        return 0;
     }
 }

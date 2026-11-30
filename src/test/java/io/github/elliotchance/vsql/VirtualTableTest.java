@@ -96,6 +96,19 @@ class VirtualTableTest {
         assertEquals(Arrays.asList("Tea", null), totals.get(1));
         assertEquals("22003", fails("VALUES no_pennies(-1)").getSQLState());
 
+        vsql.createFunction("CREATE FUNCTION overtime(worked INTERVAL HOUR TO MINUTE) RETURNS INTERVAL HOUR TO MINUTE "
+                + "LANGUAGE C NO SQL RETURNS NULL ON NULL INPUT EXTERNAL", args -> {
+            java.time.Duration over = args.getObject(1, java.time.Duration.class).minusHours(8);
+            return over.isNegative() ? java.time.Duration.ZERO : over;
+        });
+        try (Statement s = conn.createStatement();
+                ResultSet rs = s.executeQuery("VALUES overtime(INTERVAL '9:30' HOUR TO MINUTE)")) {
+            rs.next();
+            assertEquals("PT1H30M 1:30", rs.getObject(1) + " " + rs.getString(1));
+        }
+        assertEquals(List.of(List.of(java.time.Duration.ZERO)),
+                rows("VALUES overtime(INTERVAL '7:00' HOUR TO MINUTE)"));
+
         vsql.createVirtualTable(
                 "CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), organic BOOLEAN, picked DATE)",
                 (rows, batch) -> {
