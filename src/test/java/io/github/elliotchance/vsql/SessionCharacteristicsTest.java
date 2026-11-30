@@ -142,6 +142,6 @@ class SessionCharacteristicsTest {
         conn.setAutoCommit(true);
         exec(conn, "INSERT INTO foo (x) VALUES (2)");
         assertEquals(2, scalar(conn, "SELECT COUNT(*) FROM foo"));
-        assertEquals(Connection.TRANSACTION_READ_COMMITTED, conn.getTransactionIsolation());
+        assertEquals(Connection.TRANSACTION_SERIALIZABLE, conn.getTransactionIsolation());
     }
 }

@@ -33,7 +33,7 @@ import java.util.concurrent.Executor;
  * finishes (or when its result set is closed). With auto-commit off, the first
  * statement starts a transaction, which is ended by {@link #commit()} or
  * {@link #rollback()}, and can have savepoints. Each transaction has the
- * isolation level of {@link #setTransactionIsolation(int)} (READ COMMITTED by
+ * isolation level of {@link #setTransactionIsolation(int)} (SERIALIZABLE by
  * default, or the isolationLevel connection property), and is READ ONLY if
  * {@link #setReadOnly(boolean)} is true. The statements that are executed with
  * auto-commit on are also READ ONLY then, but they have vsql's default
@@ -42,11 +42,12 @@ import java.util.concurrent.Executor;
  * straight away (SQLSTATE 40001) when another connection is changing data,
  * rather than waiting for it.
  *
- * <p>vsql's own default is SERIALIZABLE, but a SERIALIZABLE transaction that
- * changes a table makes the other connections that use the table wait for it
- * to finish (for up to 5 seconds by default, see the lockTimeout connection
- * property, then it's SQLSTATE 40001), so the driver's default is READ
- * COMMITTED.
+ * <p>A SERIALIZABLE transaction only waits for another connection's
+ * transaction on the same file: vsql allows one READ WRITE SERIALIZABLE
+ * transaction at a time, and the others wait for up to 5 seconds (see the
+ * lockTimeout connection property), then it's SQLSTATE 40001. READ COMMITTED
+ * never waits, but its commit fails with 40001 if a SERIALIZABLE transaction
+ * is changing data.
  */
 public final class VsqlConnection extends UnsupportedConnection {
     private final String url;
@@ -56,7 +57,7 @@ public final class VsqlConnection extends UnsupportedConnection {
     private boolean autoCommit = true;
     private boolean inTransaction;
     private boolean readOnly;
-    private int isolation = TRANSACTION_READ_COMMITTED;
+    private int isolation = TRANSACTION_SERIALIZABLE;
     private int savepoints;
     private final Set<VsqlStatement> statements = new LinkedHashSet<>();
     private final Warnings warnings = new Warnings();

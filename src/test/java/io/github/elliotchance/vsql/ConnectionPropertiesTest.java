@@ -34,7 +34,7 @@ class ConnectionPropertiesTest {
         try (Connection c = DriverManager.getConnection("jdbc:vsql::memory:")) {
             assertTrue(c.getAutoCommit());
             assertFalse(c.isReadOnly());
-            assertEquals(Connection.TRANSACTION_READ_COMMITTED, c.getTransactionIsolation());
+            assertEquals(Connection.TRANSACTION_SERIALIZABLE, c.getTransactionIsolation());
         }
     }
 
@@ -163,7 +163,7 @@ class ConnectionPropertiesTest {
         assertArrayEquals(new String[] {"autoCommit", "readOnly", "transactionIsolation", "lockTimeout",
                 "createIndexTimeout", "isolationLevel", "cacheSize", "pageSize", "fullFsync"},
                 Stream.of(info).map(i -> i.name).toArray(String[]::new));
-        assertArrayEquals(new String[] {"true", "false", "READ_COMMITTED", "5000", "60000", "SERIALIZABLE", "2000",
+        assertArrayEquals(new String[] {"true", "false", "SERIALIZABLE", "5000", "60000", "SERIALIZABLE", "2000",
                 "4096", "false"},
                 Stream.of(info).map(i -> i.value).toArray(String[]::new));
         assertArrayEquals(new String[] {"READ_UNCOMMITTED", "READ_COMMITTED", "REPEATABLE_READ", "SERIALIZABLE"},
@@ -193,14 +193,14 @@ class ConnectionPropertiesTest {
 
         ds.setAutoCommit(false);
         ds.setReadOnly(true);
-        ds.setTransactionIsolation("SERIALIZABLE");
+        ds.setTransactionIsolation("READ_COMMITTED");
         assertFalse(ds.getAutoCommit());
         assertTrue(ds.isReadOnly());
-        assertEquals("SERIALIZABLE", ds.getTransactionIsolation());
+        assertEquals("READ_COMMITTED", ds.getTransactionIsolation());
         try (Connection c = ds.getConnection()) {
             assertFalse(c.getAutoCommit());
             assertTrue(c.isReadOnly());
-            assertEquals(Connection.TRANSACTION_SERIALIZABLE, c.getTransactionIsolation());
+            assertEquals(Connection.TRANSACTION_READ_COMMITTED, c.getTransactionIsolation());
         }
 
         // The URL replaces them.
@@ -215,7 +215,7 @@ class ConnectionPropertiesTest {
         ds.setTransactionIsolation(null);
         assertNull(ds.getTransactionIsolation());
         try (Connection c = ds.getConnection()) {
-            assertEquals(Connection.TRANSACTION_READ_COMMITTED, c.getTransactionIsolation());
+            assertEquals(Connection.TRANSACTION_SERIALIZABLE, c.getTransactionIsolation());
         }
     }
 }

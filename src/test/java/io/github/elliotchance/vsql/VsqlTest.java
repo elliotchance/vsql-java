@@ -524,7 +524,8 @@ class VsqlTest {
             assertEquals(1, scalar(other, "SELECT COUNT(*) FROM foo"));
             assertThrows(SQLException.class, c::commit);
 
-            // Commit.
+            // Commit. It's READ COMMITTED so that other doesn't wait for it.
+            c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             c.setAutoCommit(false);
             s.execute("INSERT INTO foo (x) VALUES (2)");
             assertEquals(1, scalar(other, "SELECT COUNT(*) FROM foo"));
@@ -563,8 +564,8 @@ class VsqlTest {
     @Test
     void isolationLevels() throws SQLException {
         exec("CREATE TABLE foo (x INTEGER)");
-        assertEquals(Connection.TRANSACTION_READ_COMMITTED, conn.getTransactionIsolation());
-        assertEquals(Connection.TRANSACTION_READ_COMMITTED, conn.getMetaData().getDefaultTransactionIsolation());
+        assertEquals(Connection.TRANSACTION_SERIALIZABLE, conn.getTransactionIsolation());
+        assertEquals(Connection.TRANSACTION_SERIALIZABLE, conn.getMetaData().getDefaultTransactionIsolation());
         conn.setAutoCommit(false);
 
         // A READ UNCOMMITTED transaction is READ ONLY.
