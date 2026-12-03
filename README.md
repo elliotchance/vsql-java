@@ -302,7 +302,9 @@ The database's objects are described by `getCatalogs()`, `getSchemas()`,
 `getTables()`, `getTableTypes()`, `getColumns()`, `getPrimaryKeys()`,
 `getImportedKeys()`, `getExportedKeys()`, `getCrossReference()` and
 `getBestRowIdentifier()`, from libvsql's catalog routines (such as
-`SQLTables`). The catalog is the name of the database (such as `:memory:`, or
+`SQLTables`), and `getFunctions()` and `getFunctionColumns()` (the custom
+functions, see [Custom functions](#custom-functions)), from
+`INFORMATION_SCHEMA.ROUTINES` and `PARAMETERS`. The catalog is the name of the database (such as `:memory:`, or
 `mydb` for `mydb.vsql`), and names are stored in upper case unless they're
 quoted, so look for `"FOO"` rather than `"foo"`:
 
@@ -314,9 +316,8 @@ while (rs.next()) {
 ```
 
 vsql doesn't have stored procedures, user-defined types, privileges or pseudo
-columns, so `getProcedures()`, `getFunctions()`, `getUDTs()`,
-`getTablePrivileges()` and the others like them return a result set without
-rows (libvsql doesn't describe custom functions either). So does
+columns, so `getProcedures()`, `getUDTs()`, `getTablePrivileges()` and the
+others like them return a result set without rows. So does
 `getIndexInfo()`, since libvsql doesn't describe indexes yet.
 
 `VsqlDatabaseMetaData`
