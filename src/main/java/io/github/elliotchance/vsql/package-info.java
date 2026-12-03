@@ -85,6 +85,7 @@
  * <tr><td>TIMESTAMP WITH TIME ZONE</td><td>OffsetDateTime</td><td>OffsetDateTime, Instant</td></tr>
  * <tr><td>INTERVAL YEAR TO MONTH, YEAR, MONTH</td><td>Period</td><td>Period</td></tr>
  * <tr><td>the other INTERVALs</td><td>Duration</td><td>Duration</td></tr>
+ * <tr><td>JSON</td><td>String (the JSON text)</td><td>String</td></tr>
  * </tbody>
  * </table>
  *

@@ -192,6 +192,7 @@ set is closed (or after its last row).
 | `TIMESTAMP WITH TIME ZONE` | `OffsetDateTime`     | `OffsetDateTime`, `Instant` |
 | `INTERVAL YEAR TO MONTH`, `INTERVAL YEAR`, `INTERVAL MONTH` | `Period` | `Period` |
 | the other `INTERVAL`s      | `Duration`           | `Duration`                 |
+| `JSON`                     | `String`             | `String`                   |
 
 `java.sql.Date`, `Time` and `Timestamp` are in the JVM's time zone (or a
 `Calendar`'s), and keep their milliseconds. A `TIME WITH TIME ZONE` that's read
@@ -208,6 +209,12 @@ such as `"1-02"` for `INTERVAL '1-02' YEAR(2) TO MONTH`. `getString` of a
 binary string is its octets in hex. vsql doesn't have locators, so a `Blob` or
 `Clob` is a copy of the value in memory (and so is one from `createBlob` or
 `createClob`, which can be a parameter).
+
+A `JSON` value is its JSON text as a `String` (it isn't parsed), such as
+`{"a":[1,2]}` for `JSON('{"a": [1, 2]}')`, and its `getColumnType` is
+`Types.OTHER` (with the type name `JSON`). The JSON null is the string `"null"`,
+and SQL `NULL` is `null`. A JSON value can't be a parameter yet, so JSON text
+is parsed in SQL with `JSON('...')`.
 
 Parameters are `?`, and each Java type (including the `java.time` types,
 `byte[]`, `Blob`, `Clob`, `Period` and `Duration`) is sent as an SQL type,

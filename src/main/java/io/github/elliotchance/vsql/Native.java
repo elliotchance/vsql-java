@@ -83,6 +83,9 @@ final class Native {
     static final short SQL_CLOB = 40;
     static final short SQL_BINARY = 60;
     static final short SQL_VARBINARY = 61;
+    // JSON isn't in SQL/CLI, so this is its code in dynamic SQL. Its values
+    // are retrieved as their (compact) JSON text.
+    static final short SQL_JSON = 65;
 
     // The SQL_DESC_TYPE of a datetime or interval (its concise code is 90 or
     // 100 plus its SQL_DESC_DATETIME_INTERVAL_CODE).
@@ -1616,7 +1619,8 @@ final class Native {
                 case REAL -> 4;
                 case BINARY -> c.dataType() == SQL_BLOB ? 0 : c.size();
                 case TEXT -> switch (c.dataType()) {
-                    case SQL_CLOB -> 0;
+                    // The size of a JSON column isn't the length of its text.
+                    case SQL_CLOB, SQL_JSON -> 0;
                     case SQL_CHAR, SQL_VARCHAR -> c.size() > 0 ? c.size() + 1 : 0;
                     case SQL_BOOLEAN -> 16;
                     default -> c.size() > 0 ? c.size() + 64 : 0;

@@ -69,7 +69,7 @@ record Column(String name, short dataType, int size, short digits, boolean nulla
             case Native.SQL_TYPE_TIME_WITH_TIMEZONE -> Types.TIME_WITH_TIMEZONE;
             case Native.SQL_TYPE_TIMESTAMP -> Types.TIMESTAMP;
             case Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE -> Types.TIMESTAMP_WITH_TIMEZONE;
-            // JDBC doesn't have intervals.
+            // JDBC doesn't have intervals or JSON (its values are Strings).
             default -> Types.OTHER;
         };
     }
@@ -97,6 +97,7 @@ record Column(String name, short dataType, int size, short digits, boolean nulla
             case Native.SQL_TYPE_TIME_WITH_TIMEZONE -> "TIME WITH TIME ZONE";
             case Native.SQL_TYPE_TIMESTAMP -> "TIMESTAMP";
             case Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE -> "TIMESTAMP WITH TIME ZONE";
+            case Native.SQL_JSON -> "JSON";
             default -> isInterval() ? "INTERVAL " + Interval.qualifier(dataType) : "UNKNOWN";
         };
     }

@@ -89,6 +89,7 @@ record Prototype(int parameters, Column result) {
             case "TIME WITH TIME ZONE" -> Native.SQL_TYPE_TIME_WITH_TIMEZONE;
             case "TIMESTAMP", "TIMESTAMP WITHOUT TIME ZONE" -> Native.SQL_TYPE_TIMESTAMP;
             case "TIMESTAMP WITH TIME ZONE" -> Native.SQL_TYPE_TIMESTAMP_WITH_TIMEZONE;
+            case "JSON" -> Native.SQL_JSON;
             default -> (short) 0;
         };
         return type == 0 ? null : new Column("", type, size, (short) digits, true);
