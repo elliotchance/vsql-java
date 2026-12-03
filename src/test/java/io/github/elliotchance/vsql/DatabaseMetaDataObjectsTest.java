@@ -332,6 +332,80 @@ class DatabaseMetaDataObjectsTest {
                 () -> db.getBestRowIdentifier(null, null, null, DatabaseMetaData.bestRowSession, false));
     }
 
+    /** The custom functions, from INFORMATION_SCHEMA.ROUTINES and PARAMETERS. */
+    @Test
+    void functions() throws SQLException {
+        VsqlConnection vsql = conn.unwrap(VsqlConnection.class);
+        vsql.createFunction("CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) RETURNS DOUBLE PRECISION "
+                + "LANGUAGE C NO SQL EXTERNAL", args -> args.getDouble(1));
+        vsql.createFunction("CREATE FUNCTION greet(name VARCHAR(20), INTERVAL HOUR TO MINUTE) RETURNS VARCHAR(50) "
+                + "LANGUAGE C NO SQL EXTERNAL", args -> "hi");
+
+        // The built-in functions (such as ABS) are not routines.
+        try (ResultSet rs = db.getFunctions(null, null, null)) {
+            assertTrue(rs.next());
+            assertEquals(":memory:", rs.getString("FUNCTION_CAT"));
+            assertEquals("VSQL", rs.getString("FUNCTION_SCHEM"));
+            assertEquals("GREET", rs.getString("FUNCTION_NAME"));
+            assertNull(rs.getString("REMARKS"));
+            assertEquals(DatabaseMetaData.functionNoTable, rs.getShort("FUNCTION_TYPE"));
+            assertEquals("GREET_1", rs.getString("SPECIFIC_NAME"));
+            assertTrue(rs.next());
+            assertEquals("NO_PENNIES", rs.getString("FUNCTION_NAME"));
+            assertFalse(rs.next());
+        }
+        assertEquals(List.of("NO_PENNIES"), column(db.getFunctions(null, "VS%", "NO\\_%"), "FUNCTION_NAME"));
+        assertEquals(List.of(), column(db.getFunctions("other", null, null), "FUNCTION_NAME"));
+        assertEquals(List.of(), column(db.getFunctions(null, null, "ABS"), "FUNCTION_NAME"));
+
+        try (ResultSet rs = db.getFunctionColumns(null, null, "GREET", null)) {
+            assertTrue(rs.next());
+            assertEquals("GREET", rs.getString("FUNCTION_NAME"));
+            assertEquals("", rs.getString("COLUMN_NAME"));
+            assertEquals(DatabaseMetaData.functionReturn, rs.getShort("COLUMN_TYPE"));
+            assertEquals(Types.VARCHAR, rs.getInt("DATA_TYPE"));
+            assertEquals("CHARACTER VARYING", rs.getString("TYPE_NAME"));
+            assertEquals(50, rs.getInt("PRECISION"));
+            assertEquals(0, rs.getInt("ORDINAL_POSITION"));
+            assertEquals("GREET_1", rs.getString("SPECIFIC_NAME"));
+
+            assertTrue(rs.next());
+            assertEquals("NAME", rs.getString("COLUMN_NAME"));
+            assertEquals(DatabaseMetaData.functionColumnIn, rs.getShort("COLUMN_TYPE"));
+            assertEquals(Types.VARCHAR, rs.getInt("DATA_TYPE"));
+            assertEquals(20, rs.getInt("PRECISION"));
+            assertEquals(DatabaseMetaData.functionNullable, rs.getShort("NULLABLE"));
+            assertEquals("YES", rs.getString("IS_NULLABLE"));
+            assertEquals(1, rs.getInt("ORDINAL_POSITION"));
+
+            // A parameter without a name, and the fields of an interval.
+            assertTrue(rs.next());
+            assertNull(rs.getString("COLUMN_NAME"));
+            assertEquals("INTERVAL HOUR TO MINUTE", rs.getString("TYPE_NAME"));
+            assertEquals(2, rs.getInt("ORDINAL_POSITION"));
+            assertFalse(rs.next());
+        }
+        try (ResultSet rs = db.getFunctionColumns(null, null, "NO_PENNIES", null)) {
+            assertTrue(rs.next());
+            assertEquals(Types.DOUBLE, rs.getInt("DATA_TYPE"));
+            assertEquals("DOUBLE PRECISION", rs.getString("TYPE_NAME"));
+            assertEquals(53, rs.getInt("PRECISION"));
+            assertEquals(2, rs.getShort("RADIX"));
+            assertTrue(rs.next());
+            assertEquals("AMOUNT", rs.getString("COLUMN_NAME"));
+            assertFalse(rs.next());
+        }
+
+        // The return value doesn't have a name, so a pattern only finds
+        // parameters.
+        assertEquals(List.of("AMOUNT"), column(db.getFunctionColumns(null, null, null, "AM%"), "COLUMN_NAME"));
+        assertEquals(List.of("", "AMOUNT"),
+                column(db.getFunctionColumns(null, null, "NO_PENNIES", "%"), "COLUMN_NAME"));
+        assertEmpty(db.getFunctions("", null, null), "FUNCTION_CAT", 6);
+        assertEmpty(db.getFunctionColumns(null, "", null, null), "FUNCTION_CAT", 17);
+        assertEquals(List.of(), column(db.getFunctionColumns(null, null, "ABS", null), "COLUMN_NAME"));
+    }
+
     /** The objects that vsql doesn't have are result sets without rows. */
     @Test
     void empty() throws SQLException {

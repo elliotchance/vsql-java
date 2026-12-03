@@ -1478,13 +1478,28 @@ public final class VsqlDatabaseMetaData extends UnsupportedDatabaseMetaData {
     };
 
     /**
-     * vsql doesn't have user-defined functions (the built-in functions are in
-     * getNumericFunctions and the others), so it's always empty.
+     * The custom functions (see VsqlConnection.createFunction), from
+     * INFORMATION_SCHEMA.ROUTINES. The built-in functions are not routines, so
+     * they are not here (see getNumericFunctions and the others). The catalog
+     * is the name of the database, and is not a pattern.
      */
     @Override
     public ResultSet getFunctions(String catalog, String schemaPattern, String functionNamePattern)
             throws SQLException {
-        return empty(FUNCTIONS);
+        if (anyEmpty(catalog, schemaPattern, functionNamePattern)) {
+            return empty(FUNCTIONS);
+        }
+
+        String sql = "SELECT ROUTINE_CATALOG, ROUTINE_SCHEMA, ROUTINE_NAME, SPECIFIC_NAME "
+                + "FROM INFORMATION_SCHEMA.ROUTINES WHERE " + predicate("ROUTINE_CATALOG", catalog, false)
+                + predicate("ROUTINE_SCHEMA", schemaPattern, true)
+                + predicate("ROUTINE_NAME", functionNamePattern, true)
+                + "1 = 1 ORDER BY ROUTINE_CATALOG, ROUTINE_SCHEMA, ROUTINE_NAME, SPECIFIC_NAME";
+        List<Object[]> rows = new ArrayList<>();
+        for (Object[] row : rows(stmt -> Native.execDirect(stmt, sql, null)).rows()) {
+            rows.add(new Object[] {row[0], row[1], row[2], null, (long) functionNoTable, row[3]});
+        }
+        return new VsqlResultSet(FUNCTIONS, rows);
     }
 
     private static final Column[] FUNCTION_COLUMNS = {
@@ -1494,11 +1509,70 @@ public final class VsqlDatabaseMetaData extends UnsupportedDatabaseMetaData {
         integer("ORDINAL_POSITION"), text("IS_NULLABLE"), text("SPECIFIC_NAME"),
     };
 
-    /** See getFunctions, it's always empty. */
+    /**
+     * The return value and parameters of the custom functions (see
+     * getFunctions), from INFORMATION_SCHEMA.ROUTINES and PARAMETERS. The
+     * return value is first, with an empty COLUMN_NAME and an ORDINAL_POSITION
+     * of 0. It is only there when columnNamePattern is null or "%". A
+     * parameter without a name has a null COLUMN_NAME.
+     */
     @Override
     public ResultSet getFunctionColumns(String catalog, String schemaPattern, String functionNamePattern,
             String columnNamePattern) throws SQLException {
-        return empty(FUNCTION_COLUMNS);
+        if (anyEmpty(catalog, schemaPattern, functionNamePattern)) {
+            return empty(FUNCTION_COLUMNS);
+        }
+
+        String types = "DATA_TYPE, INTERVAL_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH, "
+                + "NUMERIC_PRECISION, NUMERIC_PRECISION_RADIX, NUMERIC_SCALE, DATETIME_PRECISION";
+        String routines = predicate("R.ROUTINE_CATALOG", catalog, false)
+                + predicate("R.ROUTINE_SCHEMA", schemaPattern, true)
+                + predicate("R.ROUTINE_NAME", functionNamePattern, true);
+        List<Object[]> rows = new ArrayList<>();
+        if (columnNamePattern == null || columnNamePattern.equals("%")) {
+            String sql = "SELECT R.ROUTINE_CATALOG, R.ROUTINE_SCHEMA, R.ROUTINE_NAME, R.SPECIFIC_NAME, 0, '', "
+                    + types.replaceAll("(\\w+)", "R.$1") + " FROM INFORMATION_SCHEMA.ROUTINES R WHERE " + routines
+                    + "1 = 1";
+            for (Object[] row : rows(stmt -> Native.execDirect(stmt, sql, null)).rows()) {
+                rows.add(functionColumn(row, functionReturn));
+            }
+        }
+        String sql = "SELECT R.ROUTINE_CATALOG, R.ROUTINE_SCHEMA, R.ROUTINE_NAME, R.SPECIFIC_NAME, "
+                + "P.ORDINAL_POSITION, P.PARAMETER_NAME, " + types.replaceAll("(\\w+)", "P.$1")
+                + " FROM INFORMATION_SCHEMA.ROUTINES R JOIN INFORMATION_SCHEMA.PARAMETERS P"
+                + " ON P.SPECIFIC_CATALOG = R.SPECIFIC_CATALOG AND P.SPECIFIC_SCHEMA = R.SPECIFIC_SCHEMA"
+                + " AND P.SPECIFIC_NAME = R.SPECIFIC_NAME WHERE " + routines
+                + predicate("P.PARAMETER_NAME", columnNamePattern, true) + "1 = 1";
+        for (Object[] row : rows(stmt -> Native.execDirect(stmt, sql, null)).rows()) {
+            rows.add(functionColumn(row, functionColumnIn));
+        }
+
+        // JDBC orders them by FUNCTION_CAT, FUNCTION_SCHEM, FUNCTION_NAME and
+        // SPECIFIC_NAME, with the return value first.
+        rows.sort(Comparator.comparing((Object[] r) -> (String) r[0]).thenComparing(r -> (String) r[1])
+                .thenComparing(r -> (String) r[2]).thenComparing(r -> (String) r[16])
+                .thenComparingLong(r -> (long) r[14]));
+        return new VsqlResultSet(FUNCTION_COLUMNS, rows);
+    }
+
+    /**
+     * A row of getFunctionColumns from the catalog, schema, name and specific
+     * name of the function, the ordinal position and name of the parameter (0
+     * and "" for the return value), and the type columns of the
+     * INFORMATION_SCHEMA.
+     */
+    private static Object[] functionColumn(Object[] row, int columnType) {
+        String typeName = (String) row[6];
+        // The DATA_TYPE of an interval is only "INTERVAL", and its fields
+        // (such as "HOUR TO MINUTE") are the INTERVAL_TYPE. A function can
+        // only have the types of Prototype, so the type is never null.
+        String text = row[7] == null ? typeName : typeName + " " + row[7];
+        Column type = Prototype.type(text);
+        Object precision = row[8] != null ? row[8] : row[10] != null ? row[10] : row[13];
+        return new Object[] {
+            row[0], row[1], row[2], row[5], (long) columnType, (long) type.jdbcType(),
+            text, precision, row[9], row[12], row[11], (long) functionNullable, null, row[9], row[4], "YES", row[3],
+        };
     }
 
     private static final Column[] UDTS = {
