@@ -81,6 +81,17 @@ class ConnectionPropertiesTest {
     }
 
     @Test
+    void longFilePath() throws SQLException {
+        // A path can be longer than 128 octets (but stays under Windows' 260).
+        Path file = tmp.resolve("a".repeat(125) + ".vsql");
+        assertTrue(file.toString().length() > 128);
+        try (Connection c = DriverManager.getConnection("jdbc:vsql:" + file)) {
+            exec(c, "CREATE TABLE t (x INTEGER)");
+        }
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
     void properties() throws SQLException {
         Properties info = new Properties();
         info.setProperty("autoCommit", "false");

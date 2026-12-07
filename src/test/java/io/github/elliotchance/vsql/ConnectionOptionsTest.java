@@ -73,9 +73,17 @@ class ConnectionOptionsTest {
 
     @Test
     void readUncommitted() throws SQLException {
-        // A new file or :memory: fails to connect with READ UNCOMMITTED as the
-        // default (https://github.com/elliotchance/vsql/issues/1947), so it's
-        // an existing file. READ UNCOMMITTED is READ ONLY.
+        // A new file or :memory: can be opened with READ UNCOMMITTED as the
+        // default, but nothing can be written. READ UNCOMMITTED is READ ONLY.
+        for (String db : List.of(tmp.resolve("new.vsql").toString(), ":memory:")) {
+            try (Connection c = DriverManager.getConnection("jdbc:vsql:" + db + ";isolationLevel=READ_UNCOMMITTED")) {
+                assertEquals(Connection.TRANSACTION_READ_UNCOMMITTED, c.getTransactionIsolation(), db);
+                assertEquals("25006", assertThrows(SQLException.class,
+                        () -> exec(c, "CREATE TABLE t (x INTEGER)")).getSQLState(), db);
+            }
+        }
+
+        // An existing file can be read.
         String url = file();
         try (Connection c = DriverManager.getConnection(url + ";isolationLevel=READ_UNCOMMITTED")) {
             assertEquals(Connection.TRANSACTION_READ_UNCOMMITTED, c.getTransactionIsolation());
