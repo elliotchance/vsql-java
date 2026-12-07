@@ -71,9 +71,7 @@ The last six are vsql's connection options, which are set before connecting:
   `55P03`.
 - `isolationLevel` is vsql's default isolation level: the isolation level of
   the statements that are executed with auto-commit on, and the default
-  `transactionIsolation`. As the default, `READ_UNCOMMITTED` makes connecting
-  to a new file or `:memory:` fail with `08001`
-  ([vsql#1947](https://github.com/elliotchance/vsql/issues/1947)).
+  `transactionIsolation`.
 - `cacheSize` is how many pages of the file are kept in memory.
 - `pageSize` is only used for a new file or `:memory:`.
 - `fullFsync` syncs with `F_FULLFSYNC` on macOS, which is slower but durable.
